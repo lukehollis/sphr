@@ -57,7 +57,7 @@ export default function ConnectAgents() {
     <section aria-labelledby="connect-title" className="mt-14 animate-rise">
       <Card className="gap-5 overflow-hidden">
         <CardHeader className="px-4 sm:px-6">
-          <CardTitle><h2 id="connect-title" className="text-xl font-semibold tracking-tight">Connect an agent</h2></CardTitle>
+          <CardTitle><h2 id="connect-title" className="scroll-mt-24 text-xl font-semibold tracking-tight">Connect an agent</h2></CardTitle>
           <CardDescription className="max-w-2xl text-pretty">Let your own AI agent publish captures straight to this account and build tours and scavenger hunts in them. Pick your agent, add Spacery once, then ask.</CardDescription>
           <CardAction><RefCode>0.1</RefCode></CardAction>
         </CardHeader>

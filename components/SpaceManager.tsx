@@ -5,10 +5,10 @@ import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, Download, Gl
 import { toast } from "sonner";
 import { accountRequest } from "./AccountAuth";
 import { googleEvent, track } from "./Analytics";
-import { accountNav, Callout, legalLinks, spaceStatus } from "./AccountDashboard";
-import SiteHeader from "./site/SiteHeader";
-import { SectionHeader, SiteFooter, StatusMark } from "./site/Chrome";
-import { PageHeader, SiteMain, SiteShell } from "./site/Page";
+import { Callout, spaceStatus } from "./AccountDashboard";
+import AccountShell from "./site/AccountShell";
+import { SectionHeader, StatusMark } from "./site/Chrome";
+import { PageHeader, SiteMain } from "./site/Page";
 import UploadModal, { batchActive, useUploadBatches } from "./UploadModal";
 import { fileIcon, getJson } from "./uploads";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -271,8 +271,7 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
     <Textarea ref={notes} id="notes" name="notes" maxLength={2000} rows={3} defaultValue={space.notes ?? ""} placeholder={placeholder} className="min-h-20 bg-background" />
   </Field>;
 
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={accountNav(account, "space")} account={account.email} signOut="account" />
+  return <AccountShell brand={brand} account={account} current="space">
     <SiteMain>
       <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { label: space.title }]} title={space.title} className="mb-6"
         actions={<StatusMark status={status} label={status === "offline" ? "Offline" : previewing && status === "private" ? "Private preview" : link && status === "draft" ? "Ready to process" : undefined} />} />
@@ -450,8 +449,7 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
         </aside>
       </div>
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
     <UploadModal open={modal} onClose={() => { setModal(false); void refresh(); }} uploads={uploads} batchKey={batch ? batchKey : null}
       onBatch={key => setBatchKey(key)} existing={space} maxBytes={previewing ? preview!.bytes : account.maxSpaceBytes} />
-  </SiteShell>;
+  </AccountShell>;
 }

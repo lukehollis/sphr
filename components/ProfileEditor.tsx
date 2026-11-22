@@ -3,10 +3,10 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Camera, ExternalLink, ImagePlus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import SiteHeader from "./site/SiteHeader";
-import { SiteFooter, type NavItem } from "./site/Chrome";
-import { PageHeader, SiteMain, SiteShell } from "./site/Page";
-import { Feedback, legalLinks } from "./AccountDashboard";
+import AccountShell from "./site/AccountShell";
+import { PageHeader, SiteMain } from "./site/Page";
+import type { AccountView } from "@/lib/server/customer-spaces";
+import { Feedback } from "./AccountDashboard";
 import { accountRequest } from "./AccountAuth";
 import { Avatar, ProfileCover, ShareButton } from "./ProfileView";
 import type { Profile } from "@/lib/server/profiles";
@@ -21,8 +21,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 type Limits = { name: number; bio: number; location: number; website: number };
 
-export default function ProfileEditor({ brand, nav, email, host, profile: initial, limits }:
-  { brand: string; nav: NavItem[]; email: string; host: string; profile: Profile; limits: Limits }) {
+export default function ProfileEditor({ brand, account, host, profile: initial, limits }:
+  { brand: string; account: AccountView; host: string; profile: Profile; limits: Limits }) {
   const [profile, setProfile] = useState(initial);
   const [form, setForm] = useState({ name: initial.name ?? "", handle: initial.handle, bio: initial.bio ?? "", location: initial.location ?? "", website: initial.website ?? "" });
   const [busy, setBusy] = useState<string | null>(null);
@@ -71,8 +71,7 @@ export default function ProfileEditor({ brand, nav, email, host, profile: initia
   const path = `/u/${profile.handle}`;
   const shownName = form.name.trim() || form.handle;
   const overlay = "bg-background/90 shadow-sm backdrop-blur hover:bg-background";
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={nav} account={email} signOut="account" />
+  return <AccountShell brand={brand} account={account} current="profile">
     <SiteMain>
       <PageHeader title="Your profile" actions={<>
         <Button asChild variant="ghost" className="group/button"><a href={path}>View your profile<ExternalLink aria-hidden="true" className="transition-transform group-hover/button:translate-x-0.5 group-hover/button:-translate-y-0.5" /></a></Button>
@@ -154,6 +153,5 @@ export default function ProfileEditor({ brand, nav, email, host, profile: initia
         </Card>
       </form>
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
-  </SiteShell>;
+  </AccountShell>;
 }

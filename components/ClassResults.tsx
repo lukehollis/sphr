@@ -4,10 +4,8 @@ import { useState } from "react";
 import { ArrowRight, ArrowUpRight, CircleAlert, CircleCheck, Download, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { accountRequest } from "./AccountAuth";
-import { accountNav, legalLinks } from "./AccountDashboard";
-import SiteHeader from "./site/SiteHeader";
-import { SiteFooter } from "./site/Chrome";
-import { PageHeader, SiteMain, SiteShell } from "./site/Page";
+import AccountShell from "./site/AccountShell";
+import { PageHeader, SiteMain } from "./site/Page";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger
@@ -57,8 +55,7 @@ export default function ClassResults({ brand, account, tour, asking: initiallyAs
     });
   };
 
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={accountNav(account, "spaces")} account={account.email} signOut="account" />
+  return <AccountShell brand={brand} account={account} current="tours">
     <SiteMain>
       <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { href: `/account/tours/${tour.id}`, label: tour.title }, { label: "Class results" }]} title="Class results" description={tour.title} className="mb-4" />
       <p className="mb-8 max-w-2xl animate-rise text-pretty text-foreground/90 [animation-delay:60ms]">
@@ -134,6 +131,5 @@ export default function ClassResults({ brand, account, tour, asking: initiallyAs
         </CardContent>
       </Card>
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
-  </SiteShell>;
+  </AccountShell>;
 }

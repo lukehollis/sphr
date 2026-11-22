@@ -12,45 +12,63 @@ import {
 import { NavigationMenu, NavigationMenuItem, NavigationMenuLink, NavigationMenuList, navigationMenuTriggerStyle } from "@/components/ui/navigation-menu";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { SidebarTrigger } from "@/components/ui/sidebar";
+import { Kbd } from "@/components/ui/kbd";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /** Where "Upload a capture" goes from any page: the account page, which opens the upload sheet (signing in first if needed). */
 export const uploadHref = "/account?upload=1";
 
-/**
- * Top of every page outside the viewer, laid out like spacery.dev's header: the wordmark, the page links, then
- * sign-in links or the account menu and the red "Upload a capture". Phones get the links in a sheet.
- * `upload` is a link, a function (the account page opens its sheet in place) or false to leave the button out;
- * by default customer pages and signed-out pages show it and admin pages do not.
- */
-export default function SiteHeader({ brand, home = "/account", nav = [], account, signOut, upload, signIn = true }:
-  { brand: string; home?: string; nav?: NavItem[]; account?: string; signOut?: "account" | "admin"; upload?: string | (() => void) | false;
-    /** Signed out: show Log in and Sign up (false where the site has no customer accounts). */ signIn?: boolean }) {
+/** Signing out of a customer or admin session, then on to its sign-in page. */
+export function useSignOut(kind?: "account" | "admin") {
   const [leaving, setLeaving] = useState(false);
-  const [menu, setMenu] = useState(false);
   async function leave() {
     setLeaving(true);
     try {
-      const response = await fetch(signOut === "admin" ? "/api/admin/logout" : "/api/account/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const response = await fetch(kind === "admin" ? "/api/admin/logout" : "/api/account/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (!response.ok) throw new Error();
-      window.location.assign(signOut === "admin" ? "/admin/login" : "/account/login");
+      window.location.assign(kind === "admin" ? "/admin/login" : "/account/login");
     } catch {
       setLeaving(false);
       toast.error("Sign-out failed. Try again.");
     }
   }
+  return { leaving, leave };
+}
+
+/**
+ * Top of every page outside the viewer, laid out like spacery.dev's header: the wordmark, the page links, then
+ * sign-in links or the account menu and the red "Upload a capture". Phones get the links in a sheet.
+ * `upload` is a link, a function (the account page opens its sheet in place) or false to leave the button out;
+ * by default customer pages and signed-out pages show it and admin pages do not. With `sidebar` (account pages, inside
+ * AccountShell) the links and the account menu live in the sidebar, and the header carries its toggle instead.
+ */
+export default function SiteHeader({ brand, home = "/account", nav = [], account, signOut, upload, signIn = true, sidebar = false }:
+  { brand: string; home?: string; nav?: NavItem[]; account?: string; signOut?: "account" | "admin"; upload?: string | (() => void) | false;
+    /** Signed out: show Log in and Sign up (false where the site has no customer accounts). */ signIn?: boolean;
+    /** Inside AccountShell: a toggle for its sidebar, which holds the links and the account menu. */ sidebar?: boolean }) {
+  const [menu, setMenu] = useState(false);
+  const { leaving, leave } = useSignOut(signOut);
   const who = account ?? (signOut === "admin" ? "Administrator" : undefined);
   const action = upload ?? (signOut === "admin" ? false : uploadHref);
   const uploadButton = (className?: string) => action === false ? null : typeof action === "function"
     ? <Button type="button" variant="brand" size="sm" className={className} onClick={() => { setMenu(false); action(); }}>Upload a capture</Button>
     : <Button asChild variant="brand" size="sm" className={className}><a href={action}>Upload a capture</a></Button>;
   const signedOut = !signOut && signIn;
-  const sheet = nav.length > 0 || signedOut || action !== false || Boolean(signOut);
+  const sheet = !sidebar && (nav.length > 0 || signedOut || action !== false || Boolean(signOut));
 
   return <header className="sticky top-0 z-40 border-b bg-background/95 text-foreground backdrop-blur supports-[backdrop-filter]:bg-background/80">
     <div className="flex h-14 items-center gap-4 px-4 sm:px-6 lg:gap-6 xl:px-[clamp(20px,5vw,72px)]">
+      {sidebar && <div className="-ml-1.5 flex items-center gap-3">
+        <Tooltip>
+          <TooltipTrigger asChild><SidebarTrigger className="text-muted-foreground hover:text-foreground" /></TooltipTrigger>
+          <TooltipContent className="flex items-center gap-2">Toggle the sidebar <Kbd className="hidden md:inline-flex">⌘B</Kbd></TooltipContent>
+        </Tooltip>
+        <Separator orientation="vertical" className="data-[orientation=vertical]:h-4" />
+      </div>}
       <Wordmark brand={brand} href={home} />
-      {nav.length > 0 && <NavigationMenu viewport={false} aria-label="Main" className="hidden flex-none md:flex">
+      {!sidebar && nav.length > 0 && <NavigationMenu viewport={false} aria-label="Main" className="hidden flex-none md:flex">
         <NavigationMenuList className="gap-0.5">
           {nav.map(item => <NavigationMenuItem key={item.href}>
             <NavigationMenuLink asChild active={item.current}
@@ -65,8 +83,8 @@ export default function SiteHeader({ brand, home = "/account", nav = [], account
           <Button asChild variant="ghost" size="sm"><a href="/account/login">Log in</a></Button>
           <Button asChild variant="outline" size="sm"><a href="/account/signup">Sign up</a></Button>
         </div>}
-        {uploadButton("hidden sm:inline-flex")}
-        {signOut && <DropdownMenu>
+        {uploadButton(sidebar ? undefined : "hidden sm:inline-flex")}
+        {signOut && !sidebar && <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="hidden shrink-0 rounded-full md:inline-flex" aria-label="Account menu">
               <Avatar className="size-8 transition-transform duration-200 hover:scale-105">

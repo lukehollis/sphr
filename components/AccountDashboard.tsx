@@ -4,9 +4,9 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUpRight, Bot, CircleAlert, CreditCard, Eye, Info, MailWarning, Plus, Users } from "lucide-react";
 import { googleEvent, track } from "./Analytics";
 import { accountRequest } from "./AccountAuth";
-import SiteHeader from "./site/SiteHeader";
-import { ConstructionDrawing, SiteFooter, StatusMark } from "./site/Chrome";
-import { PageHeader, SiteMain, SiteShell } from "./site/Page";
+import AccountShell from "./site/AccountShell";
+import { ConstructionDrawing, StatusMark } from "./site/Chrome";
+import { PageHeader, SiteMain } from "./site/Page";
 import UploadModal, { awaitingPaymentKey, batchActive, uploadsChannel, useUploadBatches, type Batch } from "./UploadModal";
 import { cheaperPlan, currentPlan, hostingActive, periodTotal } from "./PlanPicker";
 import { getJson } from "./uploads";
@@ -109,7 +109,7 @@ export function Section({ id, title, description, action, children, className }:
   return <section aria-labelledby={id} className={cn("mt-14", className)}>
     <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div className="min-w-0 space-y-1">
-        <h2 id={id} className="text-2xl font-semibold tracking-tight">{title}</h2>
+        <h2 id={id} className="scroll-mt-24 text-2xl font-semibold tracking-tight">{title}</h2>
         {description && <p className="max-w-2xl text-pretty text-muted-foreground">{description}</p>}
       </div>
       {action}
@@ -531,8 +531,7 @@ export default function AccountDashboard({ account: initialAccount, spaces: init
   // A space that is still being created has no card yet.
   const pending = uploads.batches.filter(batch => !batch.spaceId && batchActive(batch));
 
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={accountNav(account, "spaces")} account={account.email} signOut="account" upload={upload} />
+  return <AccountShell brand={brand} account={account} current="spaces" upload={upload}>
     <SiteMain>
       <PageHeader title="Your spaces" description="Drop a capture anywhere on this page and it becomes a space you can share." className="max-sm:[&>div:last-child]:w-full"
         actions={<Button type="button" variant="brand" size="lg" className="group/button w-full sm:w-auto" onClick={openFresh} disabled={blocked}>
@@ -585,10 +584,9 @@ export default function AccountDashboard({ account: initialAccount, spaces: init
       <ConnectAgents />
       <LinkedAgents initial={agents} />
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
     <UploadModal open={modal} onClose={() => setModal(false)} uploads={uploads} batchKey={current ? batchKey : null}
       onBatch={key => setBatchKey(key)} maxBytes={account.maxSpaceBytes} priceHint={priceHint}
       billing={account.billing ? { plans, current: active ? plan?.id ?? null : null, spaces: account.spaceCount, brand, sourceUrl: account.sourceUrl, salesEmail: account.salesEmail } : undefined} />
-  </SiteShell>;
+  </AccountShell>;
 }
 

@@ -47,7 +47,10 @@ Photographic and 3D content keeps its own colors.
   menu on phones; `SiteFooter`, `SectionHeader`, `PixelLabel`, `RefCode` (red pixel
   reference codes such as "01" or "8.1"), `StatusMark` (status badge with a colored dot)
   and `Wordmark` (`Chrome.tsx`); `AuthShell` (the graph-paper sign-in card), `ErrorSheet`,
-  `SpaceUsage`, `PolicyPage`. The sign-in parts (`AuthHeading`, `SubmitButton`,
+  `SpaceUsage`, `PolicyPage`. Account pages sit in `AccountShell`: the header with a sidebar
+  toggle, shadcn's `Sidebar` on the left (whose account it is, Your work, Account, Help, and the
+  signed-in person with sign-out; an icon rail when collapsed with the toggle or ⌘B, kept in the
+  `sidebar_state` cookie; a sheet on phones), and the page's `SiteMain` to its right. The sign-in parts (`AuthHeading`, `SubmitButton`,
   `PasswordInput` with Show/Hide, `FormError`, `FormNote`, `AuthSwitch`) are exported from
   `components/AccountAuth.tsx`.
 - Fonts match spacery.dev: Arimo for text (`font-sans`, regular and bold only, as the

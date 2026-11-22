@@ -3,10 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, CircleAlert, CircleCheck, MailWarning, Plus, Route, Search, SearchX, Telescope, X } from "lucide-react";
 import { accountRequest } from "./AccountAuth";
-import { accountNav, legalLinks } from "./AccountDashboard";
-import SiteHeader from "./site/SiteHeader";
-import { SectionHeader, SiteFooter } from "./site/Chrome";
-import { PageHeader, SiteMain, SiteShell } from "./site/Page";
+import AccountShell from "./site/AccountShell";
+import { SectionHeader } from "./site/Chrome";
+import { PageHeader, SiteMain } from "./site/Page";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { Badge } from "@/components/ui/badge";
@@ -110,8 +109,7 @@ export default function TourSpacePicker({ brand, account, own, spacery, chosen, 
   </Button>;
   const secondary = (as: Kind, label: string) => <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void create(chosenSpace!.sceneId, as)}>{label}</Button>;
 
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={accountNav(account, "spaces")} account={account.email} signOut="account" />
+  return <AccountShell brand={brand} account={account} current="tours">
     <SiteMain>
       <PageHeader title="Make a tour or a scavenger hunt"
         description="Choose a space to build on. Use one of your own or any of ours, and only you can open it until you share its link." />
@@ -202,6 +200,5 @@ export default function TourSpacePicker({ brand, account, own, spacery, chosen, 
         </Empty>}
       </section>
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
-  </SiteShell>;
+  </AccountShell>;
 }

@@ -4,10 +4,10 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, CreditCard, FileUp, Info, Link2, Plus } from "lucide-react";
 import { accountRequest } from "./AccountAuth";
 import { track } from "./Analytics";
-import { accountNav, Callout, ConfirmAction, Feedback, legalLinks, Section } from "./AccountDashboard";
-import SiteHeader from "./site/SiteHeader";
-import { SiteFooter, StatusMark } from "./site/Chrome";
-import { PageHeader, SiteMain, SiteShell } from "./site/Page";
+import { Callout, ConfirmAction, Feedback, Section } from "./AccountDashboard";
+import AccountShell from "./site/AccountShell";
+import { StatusMark } from "./site/Chrome";
+import { PageHeader, SiteMain } from "./site/Page";
 import { getJson } from "./uploads";
 import { readMatterportList } from "@/lib/matterport-link";
 import type { AccountView } from "@/lib/server/customer-spaces";
@@ -74,8 +74,7 @@ export function ImportStart({ brand, account, imports, maxLinks, daily, hint }: 
     list.unreadable ? `${plural(list.unreadable, "line")} without a Matterport link left out.` : "",
     tooMany ? `A list brings over up to ${maxLinks} spaces, so split this one.` : ""].filter(Boolean).join(" ");
 
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={accountNav(account, "space")} account={account.email} signOut="account" />
+  return <AccountShell brand={brand} account={account} current="import">
     <SiteMain>
       <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { label: "Matterport spaces" }]} title="Bring over your Matterport spaces"
         description="Paste the links to your Matterport spaces, one per line, or choose a CSV file that lists them. Each space comes over as a tour of its 360 photos, with where each was taken, the dollhouse and its tags. No E57 needed." />
@@ -125,8 +124,7 @@ export function ImportStart({ brand, account, imports, maxLinks, daily, hint }: 
         </Card>
       </Section>}
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
-  </SiteShell>;
+  </AccountShell>;
 }
 
 type Item = ImportView["items"][number];
@@ -211,8 +209,7 @@ export function ImportProgress({ brand, account, initial, notice }: { brand: str
   const settled = counts.ready + counts.failed + counts.deleted;
   const stats: [string, number][] = [["Ready", counts.ready], ["Coming over", counts.working], ["Waiting", counts.waiting], ["Need attention", counts.failed],
     ...(counts.refused + counts.skipped > 0 ? [["Left out", counts.refused + counts.skipped] as [string, number]] : [])];
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={accountNav(account, "space")} account={account.email} signOut="account" />
+  return <AccountShell brand={brand} account={account} current="import">
     <SiteMain>
       <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { href: "/account/import", label: "Matterport spaces" }, { label: `Added ${dayOf(view.created)}` }]}
         title={done ? "Your Matterport spaces are here" : `Bringing over ${plural(coming, "Matterport space")}`} />
@@ -256,6 +253,5 @@ export function ImportProgress({ brand, account, initial, notice }: { brand: str
           trigger={<Button type="button" variant="ghost" disabled={Boolean(busy)}>{busy === "stop" ? <><Spinner aria-hidden="true" />Stopping…</> : "Stop the rest"}</Button>} />}
       </div>
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
-  </SiteShell>;
+  </AccountShell>;
 }

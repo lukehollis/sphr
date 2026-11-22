@@ -3,10 +3,10 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, Building2, Check, Copy, Crown, Link2, LogOut, RefreshCw, Shield, User, UserMinus, Users } from "lucide-react";
 import { toast } from "sonner";
-import SiteHeader from "./site/SiteHeader";
-import { RefCode, SiteFooter } from "./site/Chrome";
-import { PageHeader, SiteMain, SiteShell } from "./site/Page";
-import { accountNav, Callout, ConfirmAction, Feedback, legalLinks, openPortal } from "./AccountDashboard";
+import AccountShell from "./site/AccountShell";
+import { RefCode } from "./site/Chrome";
+import { PageHeader, SiteMain } from "./site/Page";
+import { Callout, ConfirmAction, Feedback, openPortal } from "./AccountDashboard";
 import { accountRequest } from "./AccountAuth";
 import type { Team, TeamRole } from "@/lib/server/accounts-store";
 import type { AccountView } from "@/lib/server/customer-spaces";
@@ -262,8 +262,7 @@ export default function TeamPage({
   const settingsDirty = Boolean(team && (settingsForm.name !== team.name || settingsForm.joinDomain !== (team.joinDomain ?? "")));
   const planSpaces = account.subscription?.plan?.spaces;
 
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={accountNav(account, "team")} account={account.email} signOut="account" />
+  return <AccountShell brand={brand} account={account} current="team">
     <SiteMain>
       <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { label: "Team" }]} title={team ? team.name : "Team"}
         description={team
@@ -507,6 +506,5 @@ export default function TeamPage({
         </CardContent>}
       </Panel>}
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
-  </SiteShell>;
+  </AccountShell>;
 }

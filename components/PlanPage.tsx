@@ -4,12 +4,11 @@ import { useState } from "react";
 import { ArrowRight, CalendarClock, CreditCard, Info, Lock, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { accountRequest } from "./AccountAuth";
-import { accountNav, Callout, Feedback, legalLinks, openPortal } from "./AccountDashboard";
+import { Callout, Feedback, openPortal } from "./AccountDashboard";
 import PlanPicker, { currentPlan, EnterpriseNote, hostingActive, OpenSourceNote, periodTotal } from "./PlanPicker";
-import SiteHeader from "./site/SiteHeader";
+import AccountShell from "./site/AccountShell";
 import SpaceUsage from "./site/SpaceUsage";
-import { SiteFooter } from "./site/Chrome";
-import { PageHeader, SiteMain, SiteShell } from "./site/Page";
+import { PageHeader, SiteMain } from "./site/Page";
 import type { Plan } from "@/lib/server/billing";
 import type { AccountView } from "@/lib/server/customer-spaces";
 import { formatMoney, formatPeriod } from "@/lib/price";
@@ -121,8 +120,7 @@ export default function PlanPage({ account: initial, plans, brand, build, result
     : spaces > 0 || upfront ? "You pay on a secure checkout page and can cancel any time."
     : account.preview?.available ? "Nothing to pay yet. Your first capture is a free private preview, and you pay when you publish it or keep it."
     : "You pay once you add your first space.";
-  return <SiteShell>
-    <SiteHeader brand={brand} nav={accountNav(account, "plan")} account={account.email} signOut="account" />
+  return <AccountShell brand={brand} account={account} current="plan">
     <SiteMain>
       <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, ...(forImport ? [{ href: `/account/import/${forImport.id}`, label: "Your Matterport list" }] : []), { label: "Plan" }]} title={title} description={<span className="text-base text-foreground/80">{lead}</span>}
         actions={active && subscription?.periodEnd ? <Badge variant="outline" className="gap-1.5 rounded-full px-3 py-1 text-sm font-normal text-muted-foreground">
@@ -158,6 +156,5 @@ export default function PlanPage({ account: initial, plans, brand, build, result
           </div>
         </>}
     </SiteMain>
-    <SiteFooter brand={brand} links={legalLinks} />
-  </SiteShell>;
+  </AccountShell>;
 }
