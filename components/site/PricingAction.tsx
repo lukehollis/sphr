@@ -1,7 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowRight } from "lucide-react";
 import { accountRequest } from "../AccountAuth";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 
 export type PricingActionProps = {
   label: string;
@@ -21,9 +25,10 @@ export type PricingActionProps = {
 export default function PricingAction({ label, variant, checkout, href, disabled = false }: PricingActionProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const className = `site-button site-button-block${variant === "accent" ? " site-button-accent" : variant === "outline" ? " site-button-secondary" : ""}`;
-  if (disabled) return <button type="button" className="site-button site-button-block" disabled>{label}</button>;
-  if (!checkout) return <a className={className} href={href}>{label}<span aria-hidden="true">→</span></a>;
+  const look = variant === "outline" ? "outline" : variant === "accent" ? "brand" : "default";
+  const arrow = <ArrowRight className="transition-transform duration-200 group-hover/button:translate-x-0.5" aria-hidden="true" />;
+  if (disabled) return <Button size="lg" variant="secondary" className="w-full" disabled>{label}</Button>;
+  if (!checkout) return <Button asChild size="lg" variant={look} className="group/button w-full justify-between"><a href={href}>{label}{arrow}</a></Button>;
   async function pay() {
     setBusy(true); setError("");
     try {
@@ -36,7 +41,9 @@ export default function PricingAction({ label, variant, checkout, href, disabled
     }
   }
   return <>
-    <button type="button" className={className} disabled={busy} onClick={pay}>{busy ? "Opening checkout…" : label}<span aria-hidden="true">→</span></button>
-    {error && <p className="site-alert pricing-error" role="alert">{error} <a href={`/account/plan?plan=${checkout}`}>Choose on the plan page</a></p>}
+    <Button size="lg" variant={look} className="group/button w-full justify-between" disabled={busy} onClick={pay}>
+      {busy ? <>Opening checkout…<Spinner /></> : <>{label}{arrow}</>}
+    </Button>
+    {error && <Alert variant="destructive" className="mt-3"><AlertDescription>{error} <a className="underline underline-offset-4" href={`/account/plan?plan=${checkout}`}>Choose on the plan page</a></AlertDescription></Alert>}
   </>;
 }

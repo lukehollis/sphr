@@ -1,4 +1,17 @@
+import { File, FileArchive, FileBox, FileImage, FileVideo, ScanLine, Sparkles, type LucideIcon } from "lucide-react";
 import { accountRequest } from "./AccountAuth";
+
+/** An icon for what a capture file holds, from its extension. */
+export function fileIcon(name: string): LucideIcon {
+  const extension = name.split(".").pop()?.toLowerCase() ?? "";
+  if (/^(e57|las|laz|pts|ptx|xyz|rcp|rcs|fls|lsproj)$/.test(extension)) return ScanLine;
+  if (/^(ply|splat|ksplat|spz|sog|spark)$/.test(extension)) return Sparkles;
+  if (/^(jpe?g|png|heic|heif|webp|tiff?|dng|insp|exr|hdr)$/.test(extension)) return FileImage;
+  if (/^(mp4|mov|m4v|insv|360|avi|mkv|webm)$/.test(extension)) return FileVideo;
+  if (/^(zip|tar|gz|tgz|7z|rar)$/.test(extension)) return FileArchive;
+  if (/^(glb|gltf|obj|fbx|usdz?|stl|dae|3ds|mtl)$/.test(extension)) return FileBox;
+  return File;
+}
 
 /** A file chosen or dropped, with its path inside a dropped folder (or just its name). */
 export type PickedFile = { file: File; path: string };

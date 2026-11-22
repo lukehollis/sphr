@@ -1,15 +1,21 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowRight, CalendarClock, CreditCard, Info, Lock, Plus, Users } from "lucide-react";
+import { toast } from "sonner";
 import { accountRequest } from "./AccountAuth";
-import { accountNav, legalLinks, openPortal } from "./AccountDashboard";
+import { accountNav, Callout, Feedback, legalLinks, openPortal } from "./AccountDashboard";
 import PlanPicker, { currentPlan, EnterpriseNote, hostingActive, OpenSourceNote, periodTotal } from "./PlanPicker";
 import SiteHeader from "./site/SiteHeader";
 import SpaceUsage from "./site/SpaceUsage";
 import { SiteFooter } from "./site/Chrome";
+import { PageHeader, SiteMain, SiteShell } from "./site/Page";
 import type { Plan } from "@/lib/server/billing";
 import type { AccountView } from "@/lib/server/customer-spaces";
 import { formatMoney, formatPeriod } from "@/lib/price";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 
 function formatDate(seconds: number) {
   return new Date(seconds * 1000).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
@@ -19,6 +25,8 @@ const previewDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", {
 
 const price = (plan: Plan) => `${formatMoney(plan.amount, plan.currency)} ${formatPeriod(plan.interval, plan.intervalCount)}`;
 const planLabel = (plan: Plan) => plan.spaces === null ? "pay as you go" : plan.name;
+
+const arrow = <ArrowRight aria-hidden="true" className="transition-transform duration-200 group-hover/button:translate-x-0.5" />;
 
 /**
  * Choosing how hosting is paid for. Before hosting starts this leads to Checkout on the
@@ -37,7 +45,6 @@ export default function PlanPage({ account: initial, plans, brand, build, result
   const [account, setAccount] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const subscription = account.subscription;
   const active = hostingActive(account);
   const forResults = Boolean(results) && !active;
@@ -53,7 +60,7 @@ export default function PlanPage({ account: initial, plans, brand, build, result
   const upfront = spaces === 0 && Boolean(selected && selected.spaces !== null);
 
   async function run(work: () => Promise<void>) {
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true); setError("");
     try { await work(); } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
   }
   const pay = () => run(async () => {
@@ -65,7 +72,7 @@ export default function PlanPage({ account: initial, plans, brand, build, result
     const result = await accountRequest("/api/account/billing/plan", { plan: selected!.id });
     setAccount(result.account);
     setChoice(null);
-    setMessage(`You're on ${planLabel(selected!)} now.`);
+    toast.success(`You're on ${planLabel(selected!)} now.`);
   });
   const portal = () => run(openPortal);
 
@@ -98,54 +105,53 @@ export default function PlanPage({ account: initial, plans, brand, build, result
     lead = perSpace ? `Pay as you go is ${price(perSpace)} for each space you host.${plans.length > 1 ? " A plan covers a set number of spaces for one price." : ""}${account.preview?.available ? " Your first capture is a free private preview, so you pay when you publish it or keep it." : ""}`
       : "Plans could not be loaded. Try again in a moment.";
   }
-  return <div className="site"><div className="site-frame">
+  const title = building ? forResults ? "Choose a plan to see every player" : "Choose a plan for the agent" : active ? "Your plan" : subscription && !paused ? "Restart hosting"
+    : spaces === 0 ? "Choose a plan" : "Start hosting";
+  const hint = active ? "A change applies now, and your next invoice is prorated for the rest of this period."
+    : saveCard ? "Your card is saved on a secure page and nothing is charged today. Then you go straight to building."
+    : building && forResults ? "You pay on a secure checkout page and can cancel any time. Then you're back at your class results."
+    : building ? "You pay on a secure checkout page and can cancel any time. Then you go straight to building."
+    : forSpace ? "You pay on a secure checkout page, can cancel any time, and come back to your space afterwards."
+    : spaces > 0 || upfront ? "You pay on a secure checkout page and can cancel any time."
+    : account.preview?.available ? "Nothing to pay yet. Your first capture is a free private preview, and you pay when you publish it or keep it."
+    : "You pay once you add your first space.";
+  return <SiteShell>
     <SiteHeader brand={brand} nav={accountNav(account, "plan")} account={account.email} signOut="account" />
-    <main className="site-main">
-      <a className="site-back" href="/account">← Your spaces</a>
-      <div className="site-title">
-        <div><h1>{building ? forResults ? "Choose a plan to see every player" : "Choose a plan for the agent" : active ? "Your plan" : subscription && !paused ? "Restart hosting"
-          : spaces === 0 ? "Choose a plan" : "Start hosting"}</h1></div>
-        {active && subscription?.periodEnd ? <p>{subscription.cancelAtPeriodEnd ? "Hosting ends" : "Renews"} {formatDate(subscription.periodEnd)}</p> : null}
-      </div>
-      {canManageBilling && (spaces > 0 || active) && <div className="plan-usage">
-        <SpaceUsage used={spaces} limit={active ? subscription?.plan?.spaces ?? null : null} plan={active ? current?.name ?? null : null} />
-      </div>}
-      <p className="plan-lead">{lead}</p>
-      {pickedPlan && !fits(pickedPlan) && <p className="site-note" role="status">
-        {pickedPlan.name} covers {pickedPlan.spaces === 1 ? "1 space" : `up to ${pickedPlan.spaces} spaces`} and you have {spaces}, so it can&apos;t be chosen. Plans that fit are below.</p>}
-      <div className="site-feedback" aria-live="polite">
-        {message && <p className="site-note" role="status">{message}</p>}
-        {error && <p className="site-alert" role="alert">{error}</p>}
-      </div>
+    <SiteMain>
+      <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { label: "Plan" }]} title={title} description={<span className="text-base text-foreground/80">{lead}</span>}
+        actions={active && subscription?.periodEnd ? <Badge variant="outline" className="gap-1.5 rounded-full px-3 py-1 text-sm font-normal text-muted-foreground">
+          <CalendarClock aria-hidden="true" className="size-3.5" />
+          <span>{subscription.cancelAtPeriodEnd ? "Hosting ends" : "Renews"} {formatDate(subscription.periodEnd)}</span>
+        </Badge> : null} />
+      {canManageBilling && (spaces > 0 || active) && <SpaceUsage used={spaces} limit={active ? subscription?.plan?.spaces ?? null : null} plan={active ? current?.name ?? null : null} />}
+      {pickedPlan && !fits(pickedPlan) && <Callout role="status" icon={<Info />} className="mb-6">
+        <p>{pickedPlan.name} covers {pickedPlan.spaces === 1 ? "1 space" : `up to ${pickedPlan.spaces} spaces`} and you have {spaces}, so it can&apos;t be chosen. Plans that fit are below.</p>
+      </Callout>}
+      <Feedback error={error} />
 
-      {!canManageBilling ? <div className="site-actions">
-        <a className="site-button" href="/account/team">Team settings<span aria-hidden="true">→</span></a>
-      </div> : paused ? <div className="site-actions">
-        <button type="button" className="site-button" disabled={busy} onClick={portal}>{busy ? "Opening…" : "Update payment method"}</button>
-      </div> : plans.length > 0 && <>
-        <PlanPicker plans={plans} selected={selected?.id ?? null} onSelect={setChoice} needed={Math.max(spaces, 1)} current={current?.id}
-          name="plan" label="Plans" disabled={busy} />
-        <div className="plan-actions">
-          {active ? <>
-            <button type="button" className="site-button" disabled={busy || !selected || selected.id === current?.id || !fits(selected)} onClick={change}>
-              {busy ? "Changing plans…" : selected && selected.id !== current?.id ? `Switch to ${planLabel(selected)}` : "Choose another plan"}</button>
-            <button type="button" className="site-link" disabled={busy} onClick={portal}>Billing and invoices</button>
-          </> : spaces > 0 || building || upfront ? <button type="button" className="site-button site-button-accent" disabled={busy || !selected || !fits(selected)} onClick={pay}>
-            {busy ? "Opening payment…" : saveCard ? "Add a card" : "Continue to payment"}<span aria-hidden="true">→</span></button>
-          : <a className="site-button" href="/account">Add a space<span aria-hidden="true">→</span></a>}
-        </div>
-        <p className="site-hint plan-hint">{active ? "A change applies now, and your next invoice is prorated for the rest of this period."
-          : saveCard ? "Your card is saved on a secure page and nothing is charged today. Then you go straight to building."
-          : building && forResults ? "You pay on a secure checkout page and can cancel any time. Then you're back at your class results."
-          : building ? "You pay on a secure checkout page and can cancel any time. Then you go straight to building."
-          : forSpace ? "You pay on a secure checkout page, can cancel any time, and come back to your space afterwards."
-          : spaces > 0 || upfront ? "You pay on a secure checkout page and can cancel any time."
-          : account.preview?.available ? "Nothing to pay yet. Your first capture is a free private preview, and you pay when you publish it or keep it."
-          : "You pay once you add your first space."}</p>
-        <EnterpriseNote email={account.salesEmail} />
-        <OpenSourceNote brand={brand} sourceUrl={account.sourceUrl} />
-      </>}
-    </main>
+      {!canManageBilling ? <Button asChild className="group/button"><a href="/account/team"><Users aria-hidden="true" />Team settings{arrow}</a></Button>
+        : paused ? <Button type="button" disabled={busy} onClick={portal}>{busy ? <><Spinner aria-hidden="true" />Opening…</> : <><CreditCard aria-hidden="true" />Update payment method</>}</Button>
+        : plans.length > 0 && <>
+          <PlanPicker plans={plans} selected={selected?.id ?? null} onSelect={setChoice} needed={Math.max(spaces, 1)} current={current?.id}
+            name="plan" label="Plans" disabled={busy} />
+          <div className="mt-8 flex flex-col gap-4 rounded-xl border bg-muted/40 p-4 animate-rise sm:flex-row sm:items-center sm:justify-between sm:p-5" style={{ animationDelay: "120ms" }}>
+            <p className="flex max-w-xl items-start gap-2.5 text-sm text-pretty text-muted-foreground"><Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{hint}</p>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+              {active ? <>
+                <Button type="button" variant="ghost" disabled={busy} onClick={portal}>Billing and invoices</Button>
+                <Button type="button" variant="brand" size="lg" disabled={busy || !selected || selected.id === current?.id || !fits(selected)} onClick={change}>
+                  {busy ? <><Spinner aria-hidden="true" />Changing plans…</> : selected && selected.id !== current?.id ? `Switch to ${planLabel(selected)}` : "Choose another plan"}</Button>
+              </> : spaces > 0 || building || upfront ? <Button type="button" variant="brand" size="lg" className="group/button" disabled={busy || !selected || !fits(selected)} onClick={pay}>
+                {busy ? <><Spinner aria-hidden="true" />Opening payment…</> : <>{saveCard ? "Add a card" : "Continue to payment"}{arrow}</>}</Button>
+              : <Button asChild variant="brand" size="lg" className="group/button"><a href="/account"><Plus aria-hidden="true" />Add a space{arrow}</a></Button>}
+            </div>
+          </div>
+          <div className="mt-10 grid gap-3 border-t pt-6 empty:hidden">
+            <EnterpriseNote email={account.salesEmail} />
+            <OpenSourceNote brand={brand} sourceUrl={account.sourceUrl} />
+          </div>
+        </>}
+    </SiteMain>
     <SiteFooter brand={brand} links={legalLinks} />
-  </div></div>;
+  </SiteShell>;
 }

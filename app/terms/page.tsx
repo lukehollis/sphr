@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import PolicyPage from "@/components/site/PolicyPage";
-import { accountsEnabled } from "@/lib/server/accounts";
+import { accountsEnabled, currentUser } from "@/lib/server/accounts";
 import { siteBrand } from "@/lib/server/brand";
 import { operator } from "@/lib/server/legal";
 import { previewDays, previewLimits } from "@/lib/server/previews";
@@ -10,12 +10,13 @@ import { formatBytes } from "@/lib/bytes";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Terms" };
 
-export default function TermsPage() {
+export default async function TermsPage() {
   if (!accountsEnabled()) notFound();
+  const user = await currentUser();
   const { name, contact, updated } = operator();
   const reach = contact ? <a href={`mailto:${contact}`}>{contact}</a> : "the contact address on this site";
   const limits = previewLimits();
-  return <PolicyPage brand={siteBrand()} code="T" title="Terms" lede={<>Updated {updated}. These terms cover the space hosting service run by {name}.</>} sections={[
+  return <PolicyPage brand={siteBrand()} account={user?.email} code="T" title="Terms" lede={<>Updated {updated}. These terms cover the space hosting service run by {name}.</>} sections={[
     { id: "service", title: "The service", body: <p>You upload captures of places or objects; we process them into interactive spaces and host them for you to view and share. Processing is automated and can fail or need a different upload; we will tell you what to change.</p> },
     { id: "account", title: "Your account", body: <p>Keep your sign-in secure and your email address current. You are responsible for activity under your account.</p> },
     { id: "content", title: "Your content", body: <p>You keep all rights to your uploads and spaces. You give us permission to store, process, display and deliver them as needed to run the service for you. Only upload content you have the right to share, and nothing unlawful, infringing or that invades someone&apos;s privacy. We may remove content that breaks these terms.</p> },

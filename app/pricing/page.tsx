@@ -1,9 +1,13 @@
 import { notFound } from "next/navigation";
 import type { CSSProperties, ReactNode } from "react";
+import { Building2, Check, CircleAlert, Info } from "lucide-react";
 import SiteHeader from "@/components/site/SiteHeader";
 import { SiteFooter } from "@/components/site/Chrome";
+import { SiteMain, SiteShell } from "@/components/site/Page";
 import PricingAction, { type PricingActionProps } from "@/components/site/PricingAction";
 import SpaceUsage from "@/components/site/SpaceUsage";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { accountsEnabled, currentUser } from "@/lib/server/accounts";
 import { readUser } from "@/lib/server/accounts-store";
 import { salesEmail, siteBrand } from "@/lib/server/brand";
@@ -13,6 +17,7 @@ import { previewDays } from "@/lib/server/previews";
 import { FREE_PLAYERS } from "@/lib/server/tour-plays";
 import { FREE_AGENT_DRAFTS } from "@/lib/server/user-tours";
 import { formatMoney, formatPeriod } from "@/lib/price";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
@@ -55,23 +60,45 @@ function yearlySaving(offer: Offer) {
   return saving >= 5 ? `${saving}%` : undefined;
 }
 
-function Card({ name, flag, flagMuted = false, audience, plan, alternative, features, actions, note, featured = false }: {
+/** The smallest plan that covers these spaces for less than paying for each of them (as PlanPicker's cheaperPlan). */
+function cheaperPlan(plans: Plan[], spaces: number) {
+  const perSpace = plans.find(plan => plan.spaces === null);
+  if (!perSpace || !spaces) return undefined;
+  return plans.find(plan => plan.spaces !== null && plan.spaces >= spaces && plan.currency === perSpace.currency
+    && plan.interval === perSpace.interval && plan.intervalCount === perSpace.intervalCount && plan.amount < perSpace.amount * spaces);
+}
+
+const prose = "[&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:decoration-foreground/30 [&_a]:underline-offset-4 [&_a]:transition-colors [&_a:hover]:decoration-foreground";
+
+function PlanCard({ name, flag, flagMuted = false, audience, plan, alternative, features, actions, note, featured, index = 0 }: {
   name: string; flag?: string; flagMuted?: boolean; audience: string; plan: { amount: string; period: string }; alternative?: ReactNode;
-  features: string[]; actions: ReactNode; note?: ReactNode; featured?: boolean }) {
-  return <article className={`pricing-card${featured ? " pricing-card-featured" : ""}`} aria-label={name}>
-    <header className="pricing-card-head">
-      {flag && <p className={`pricing-flag${flagMuted ? " pricing-flag-small" : ""}`}>{flag}</p>}
-      <h3>{name}</h3>
-      <p className="pricing-for">{audience}</p>
+  features: string[]; actions: ReactNode; note?: ReactNode; featured?: string; index?: number }) {
+  return <article aria-label={name} style={{ animationDelay: `${120 + index * 60}ms` }}
+    className={cn("relative flex min-w-0 flex-col gap-6 rounded-xl border bg-card p-6 text-card-foreground shadow-xs animate-rise",
+      "transition-[translate,box-shadow,border-color] duration-200 hover:-translate-y-0.5 hover:shadow-md",
+      featured && "border-primary shadow-md ring-1 ring-primary max-sm:order-first", flagMuted && "bg-muted/40 shadow-none hover:translate-y-0 hover:shadow-none")}>
+    {featured && <Badge className="absolute -top-2.5 left-6 shadow-sm">{featured}</Badge>}
+    <header className="grid gap-1">
+      {flag && <p className={cn("mb-1 text-sm font-medium", flagMuted ? "text-muted-foreground" : "text-brand")}>{flag}</p>}
+      <h3 className="text-lg font-semibold tracking-tight">{name}</h3>
+      <p className="text-sm text-muted-foreground">{audience}</p>
     </header>
-    <div className="pricing-price">
-      <p><b>{plan.amount}</b><span>{plan.period}</span></p>
-      {alternative && <p className="pricing-alt">{alternative}</p>}
+    <div className={cn(flagMuted && "opacity-60")}>
+      <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1"><b className="text-4xl font-semibold tracking-tight tabular-nums">{plan.amount}</b><span className="text-sm text-muted-foreground">{plan.period}</span></p>
+      {alternative && <p className="mt-2 text-sm text-muted-foreground">{alternative}</p>}
     </div>
-    <ul className="pricing-features">{features.map(feature => <li key={feature}>{feature}</li>)}</ul>
-    <div className="pricing-actions">{actions}</div>
-    {note && <p className="pricing-note">{note}</p>}
+    <ul className="grid flex-1 content-start gap-3 border-t pt-6 text-sm">{features.map(feature => <li key={feature} className="flex gap-2.5 leading-snug">
+      <Check aria-hidden="true" className={cn("mt-px size-4 shrink-0", featured ? "text-foreground" : "text-muted-foreground")} />{feature}</li>)}</ul>
+    <div className="grid gap-2">{actions}</div>
+    {note && <p className={cn("text-xs leading-relaxed text-muted-foreground", prose)}>{note}</p>}
   </article>;
+}
+
+function GroupHead({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return <div className="mb-8 flex flex-wrap items-end justify-between gap-x-10 gap-y-2 animate-rise" style={{ animationDelay: "80ms" }}>
+    <h2 id={id} className="text-2xl font-semibold tracking-tight">{title}</h2>
+    <p className="max-w-xl text-sm text-pretty text-muted-foreground">{children}</p>
+  </div>;
 }
 
 /**
@@ -96,6 +123,8 @@ export default async function PricingPage() {
   // What the account's plan covers, shown against its spaces before any plan is picked.
   const limit = live ? subscription?.plan?.spaces ?? null : null;
   const planName = live ? current?.name ?? account?.team?.planName ?? null : null;
+  // The card marked on the page: the plan the account is on, or the plan that covers its spaces for less.
+  const better = account && !live && managesBilling ? cheaperPlan(plans, spaces) : undefined;
 
   /** The button for one price, by who is looking. */
   function action(plan: Plan, label: string, variant: PricingActionProps["variant"]): PricingActionProps {
@@ -115,7 +144,7 @@ export default async function PricingPage() {
   const build = account ? "/account/tours/new" : `/account/signup?next=${encodeURIComponent("/account/tours/new")}`;
   const mail = (subject: string) => sales && <a href={`mailto:${sales}?subject=${encodeURIComponent(subject)}`}>{sales}</a>;
 
-  function offerCard(offer: Offer) {
+  function offerCard(offer: Offer, index: number) {
     const year = yearly(offer), month = monthly(offer);
     const main = year ?? offer.prices[0];
     const others = offer.prices.filter(plan => plan !== main);
@@ -132,13 +161,15 @@ export default async function PricingPage() {
       "The agent drafts tours and hunts as often as you like",
       `Host ${spacesText(offer.spaces)} of your own, with a public link and embed`
     ];
+    const featured = current && offer.prices.some(plan => plan.id === current.id) ? "Your plan"
+      : better && offer.prices.some(plan => plan.id === better.id) ? `Covers your ${spaces} spaces for less` : undefined;
     // Hosting cards, four to a row, keep the button short.
     const label = (plan: Plan) => offer.spaces === null ? (account?.spaceCount ? "Pay as you go" : account ? "Add a space" : "Try it free")
       : `Choose ${offer.name}`;
-    return <Card key={offer.product} name={offer.name} audience={audience}
+    return <PlanCard key={offer.product} index={index} name={offer.name} audience={audience} featured={featured}
       flag={tooSmall ? `Too small for your ${spaces} spaces` : undefined} flagMuted={tooSmall}
       plan={{ amount: amount(main), period: offer.spaces === null ? `${formatPeriod(main.interval, main.intervalCount)} for each space` : formatPeriod(main.interval, main.intervalCount) }}
-      alternative={others.length ? <>or {others.map(price).join(", or ")}{saving && main === year && month ? <> <span className="pricing-save">Save {saving} yearly</span></> : null}</> : undefined}
+      alternative={others.length ? <>or {others.map(price).join(", or ")}{saving && main === year && month ? <> <Badge variant="secondary" className="ml-1 align-[1px]">Save {saving} yearly</Badge></> : null}</> : undefined}
       features={features}
       actions={<>
         <PricingAction {...action(main, label(main), "ink")} />
@@ -147,36 +178,37 @@ export default async function PricingPage() {
   }
 
   const currency = plans[0]?.currency.toUpperCase();
-  const nav = [{ href: "/learn", label: "How it works" }, { href: "/pricing", label: "Pricing", current: true },
-    account ? { href: "/account", label: "Your account" } : { href: "/account/login", label: "Sign in" }];
+  const nav = [...(account ? [{ href: "/account", label: "Your spaces" }] : []), { href: "/learn", label: "How it works" }, { href: "/pricing", label: "Pricing", current: true }];
   const policies = [{ href: "/pricing", label: "Pricing" }, { href: "/terms", label: "Terms" }, { href: "/privacy", label: "Privacy" }];
+  // Someone new starts on the free plan; a customer with spaces or a plan is shown hosting instead.
+  const freeFirst = !account || (!live && spaces === 0);
 
-  return <div className="site"><div className="site-frame">
-    <SiteHeader brand={brand} nav={nav} />
-    <main className="site-main pricing">
-      <div className="pricing-hero">
-        <h1>Pricing</h1>
-        <p>Build tours and scavenger hunts for free. Pay when you host 3D spaces of your own, and every player shows in your results.</p>
+  return <SiteShell>
+    <SiteHeader brand={brand} nav={nav} account={user?.email} signOut={user ? "account" : undefined} />
+    <SiteMain>
+      <div className="mx-auto mb-12 max-w-2xl pt-4 text-center animate-rise sm:mb-16 sm:pt-8">
+        <h1 className="text-4xl font-bold tracking-tight text-balance sm:text-5xl">Pricing</h1>
+        <p className="mt-4 text-lg leading-relaxed text-pretty text-muted-foreground sm:text-xl">Build tours and scavenger hunts for free. Pay when you host 3D spaces of your own, and every player shows in your results.</p>
       </div>
       {account && (live || spaces > 0) && <SpaceUsage used={spaces} limit={limit} plan={planName} />}
-      {live && current && <p className="site-note pricing-current" role="status">You&apos;re on {current.name} at {price(current)}. <a href="/account/plan">Manage your plan</a></p>}
-      {live && !current && <p className="site-note pricing-current" role="status">Your plan is not listed here any more. You can keep it, or switch on the <a href="/account/plan">plan page</a>.</p>}
+      {live && current && <Alert role="status" className="mb-8 animate-rise"><Info aria-hidden="true" /><AlertDescription className={cn("text-foreground", prose)}><p>You&apos;re on {current.name} at {price(current)}. <a href="/account/plan">Manage your plan</a></p></AlertDescription></Alert>}
+      {live && !current && <Alert role="status" className="mb-8 animate-rise"><Info aria-hidden="true" /><AlertDescription className={cn("text-foreground", prose)}><p>Your plan is not listed here any more. You can keep it, or switch on the <a href="/account/plan">plan page</a>.</p></AlertDescription></Alert>}
 
-      <section className="pricing-group" aria-labelledby="teachers-title" id="teachers">
-        <div className="pricing-group-head">
-          <h2 id="teachers-title">Teachers and schools</h2>
-          <p>Students play from a link and don&apos;t need accounts. Your first {FREE_PLAYERS} players show in your class results, and a hosting plan shows them all.</p>
-        </div>
-        <div className="pricing-cards" style={{ "--cards": 2 } as CSSProperties}>
-          <Card name="Free" audience="For trying it with a class" plan={{ amount: formatMoney(0, plans[0]?.currency ?? "usd"), period: "forever" }}
+      <section aria-labelledby="teachers-title" id="teachers" className="scroll-mt-20">
+        <GroupHead id="teachers-title" title="Teachers and schools">
+          Students play from a link and don&apos;t need accounts. Your first {FREE_PLAYERS} players show in your class results, and a hosting plan shows them all.
+        </GroupHead>
+        <div className="grid gap-6 md:grid-cols-2">
+          <PlanCard name="Free" audience="For trying it with a class" plan={{ amount: formatMoney(0, plans[0]?.currency ?? "usd"), period: "forever" }}
+            featured={freeFirst ? "Start here" : undefined}
             features={[
               `Build tours and scavenger hunts on ${brand}'s public spaces`,
               "Share them with a link, no student accounts needed",
               `Class results for your first ${FREE_PLAYERS} players`,
               ...billing ? [`The agent drafts ${FREE_AGENT_DRAFTS} tours a month`, `Your first 3D capture as a free private preview for ${previewDays()} days`] : []
             ]}
-            actions={<PricingAction label="Start building free" variant="outline" href={build} />} />
-          <Card name="Schools and districts" audience="For every student at a school" plan={{ amount: "Quoted", period: "by the year" }}
+            actions={<PricingAction label="Start building free" variant={freeFirst ? "ink" : "outline"} href={build} />} />
+          <PlanCard name="Schools and districts" index={1} audience="For every student at a school" plan={{ amount: "Quoted", period: "by the year" }}
             features={[
               "Mused's tours, trivia and simulations for every student, with school sign-in",
               "Help from the Mused team when a school network blocks the tours",
@@ -188,43 +220,45 @@ export default async function PricingPage() {
         </div>
       </section>
 
-      {hostingOffers.length > 0 && <section className="pricing-group" aria-labelledby="hosting-title" id="hosting">
-        <div className="pricing-group-head">
-          <h2 id="hosting-title">Hosting your own spaces</h2>
-          <p>Upload a 3D capture and host it with a public link and an embed. Your first capture is a free private preview, so you pay when you publish it or keep it.</p>
-        </div>
-        <div className="pricing-cards" style={{ "--cards": hostingOffers.length } as CSSProperties}>{hostingOffers.map(offerCard)}</div>
-        {sales && <p className="pricing-larger">Running tours for a museum, university or company at a larger scale? Email {mail("Larger plan")} and we will set you up with a plan and an invoice.</p>}
+      {hostingOffers.length > 0 && <section aria-labelledby="hosting-title" id="hosting" className="mt-20 scroll-mt-20">
+        <GroupHead id="hosting-title" title="Hosting your own spaces">
+          Upload a 3D capture and host it with a public link and an embed. Your first capture is a free private preview, so you pay when you publish it or keep it.
+        </GroupHead>
+        <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-[repeat(var(--cards),minmax(0,1fr))]" style={{ "--cards": hostingOffers.length } as CSSProperties}>{hostingOffers.map(offerCard)}</div>
+        {sales && <div className={cn("mt-8 flex items-start gap-3 rounded-xl border bg-muted/40 px-5 py-4 text-sm leading-relaxed", prose)}>
+          <Building2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <p>Running tours for a museum, university or company at a larger scale? Email {mail("Larger plan")} and we will set you up with a plan and an invoice.</p>
+        </div>}
       </section>}
 
-      {billing && !plans.length && <p className="site-alert" role="alert">Plans can&apos;t be shown right now. Reload the page in a moment.</p>}
+      {billing && !plans.length && <Alert variant="destructive" className="mt-10"><CircleAlert aria-hidden="true" /><AlertDescription>Plans can&apos;t be shown right now. Reload the page in a moment.</AlertDescription></Alert>}
 
-      <section className="pricing-faq" aria-labelledby="faq-title">
-        <h2 id="faq-title">Questions</h2>
-        <div>
-          <h3>Do my students need accounts?</h3>
-          <p>No. They open your hunt from its link and type their name, or play without one. Their progress shows in your class results.</p>
+      <section aria-labelledby="faq-title" className={cn("mt-24 grid gap-x-12 gap-y-10 border-t pt-12 md:grid-cols-2", prose)}>
+        <h2 id="faq-title" className="text-2xl font-semibold tracking-tight md:col-span-2">Questions</h2>
+        <div className="grid content-start gap-2">
+          <h3 className="font-medium">Do my students need accounts?</h3>
+          <p className="text-sm leading-relaxed text-muted-foreground">No. They open your hunt from its link and type their name, or play without one. Their progress shows in your class results.</p>
         </div>
-        <div>
-          <h3>What counts as a space?</h3>
-          <p>A space is a 3D capture you upload, like a classroom, museum or site you scanned. Tours and hunts you build on {brand}&apos;s public spaces don&apos;t count, and you can build as many as you like.</p>
+        <div className="grid content-start gap-2">
+          <h3 className="font-medium">What counts as a space?</h3>
+          <p className="text-sm leading-relaxed text-muted-foreground">A space is a 3D capture you upload, like a classroom, museum or site you scanned. Tours and hunts you build on {brand}&apos;s public spaces don&apos;t count, and you can build as many as you like.</p>
         </div>
-        <div>
-          <h3>How do I pay, and can I cancel?</h3>
-          <p>You pay on Stripe&apos;s secure checkout page. You can cancel any time from your account, and your plan keeps working until the end of the period you paid for.</p>
+        <div className="grid content-start gap-2">
+          <h3 className="font-medium">How do I pay, and can I cancel?</h3>
+          <p className="text-sm leading-relaxed text-muted-foreground">You pay on Stripe&apos;s secure checkout page. You can cancel any time from your account, and your plan keeps working until the end of the period you paid for.</p>
         </div>
-        <div>
-          <h3>Is there a plan for my school?</h3>
-          <p>Schools and districts get their plans through <a href={schoolsUrl}>Mused for Schools</a>, which covers Mused&apos;s tours and simulations for every student, with help when the school network gets in the way. A school that hosts captures of its own on {brand} takes an Enterprise account.{sales ? <> Email {mail("Enterprise for a school")} to set one up.</> : null}</p>
+        <div className="grid content-start gap-2">
+          <h3 className="font-medium">Is there a plan for my school?</h3>
+          <p className="text-sm leading-relaxed text-muted-foreground">Schools and districts get their plans through <a href={schoolsUrl}>Mused for Schools</a>, which covers Mused&apos;s tours and simulations for every student, with help when the school network gets in the way. A school that hosts captures of its own on {brand} takes an Enterprise account.{sales ? <> Email {mail("Enterprise for a school")} to set one up.</> : null}</p>
         </div>
-        {sales && <div>
-          <h3>Can we pay by invoice or purchase order?</h3>
-          <p>Yes. Email {mail("Invoice")} with your school or organization&apos;s name, and we will set you up with an invoice.</p>
+        {sales && <div className="grid content-start gap-2">
+          <h3 className="font-medium">Can we pay by invoice or purchase order?</h3>
+          <p className="text-sm leading-relaxed text-muted-foreground">Yes. Email {mail("Invoice")} with your school or organization&apos;s name, and we will set you up with an invoice.</p>
         </div>}
       </section>
 
-      {currency && <p className="pricing-fine">Prices are in {currency === "USD" ? "US dollars" : currency}. Hosted spaces stay online until the end of the period you paid for.</p>}
-    </main>
+      {currency && <p className="mt-16 border-t pt-6 text-xs text-muted-foreground">Prices are in {currency === "USD" ? "US dollars" : currency}. Hosted spaces stay online until the end of the period you paid for.</p>}
+    </SiteMain>
     <SiteFooter brand={brand} links={policies} />
-  </div></div>;
+  </SiteShell>;
 }

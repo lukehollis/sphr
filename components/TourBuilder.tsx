@@ -1,8 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Camera, Eye, Globe, Mail, Move3d, Play, Plus, Rotate3d, Scale3d, Send, Sparkles, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, Box, Camera, ChartBar, Check, ChevronDown, CircleAlert, Copy, Crosshair, Eye, Gem, Globe, Info, Lock, Mail, Moon, Move3d, Play, Plus, RefreshCw, Rotate3d, Route, Scale3d, Search, Send, Sparkles, Sun, Trash2, TriangleAlert, X } from "lucide-react";
+import { toast } from "sonner";
 import SphrApp from "./SphrApp";
+import ThemeScope from "./ThemeScope";
+import { cn } from "@/lib/utils";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { Toggle } from "@/components/ui/toggle";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SceneListing } from "@/lib/scene-types";
 import type { SceneEdits } from "@/lib/scene-edits";
 import type { ObjectTransform, RuntimeState } from "@/lib/types";
@@ -139,6 +157,9 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
     });
   }, [standalone]);
 
+  /** A result worth a moment's notice: a toast, and any older note in the footer clears. */
+  const notify = (text: string) => { setMessage(""); toast.success(text); };
+
   const dirty = JSON.stringify(draft) !== baseline || meta.title !== savedMeta.title || meta.public !== savedMeta.public;
   // A "Saved" note is out of date as soon as something changes again.
   useEffect(() => { if (dirty) setMessage((current) => current.startsWith("Saved") ? "" : current); }, [dirty]);
@@ -161,7 +182,7 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
       if (Array.isArray(stored.turns)) setTurns(stored.turns.slice(-12));
       if (stored.draft && JSON.stringify(stored.draft) !== baseline) {
         setDraft(parseExperience(stored.draft, { lenient: true }), true);
-        setMessage("Your unsaved changes were restored.");
+        toast("Your unsaved changes were restored.");
       }
     } catch { /* storage unavailable or stale */ }
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -324,7 +345,7 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
         setBaseline(JSON.stringify(placed));
         setLink(finalResult.tour.path);
         try { localStorage.removeItem(storageKey); } catch { /* storage blocked */ }
-        setMessage("Draft saved — we also emailed you a link.");
+        notify("Draft saved — we also emailed you a link.");
         if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted" && document.visibilityState === "hidden") {
           try {
             new Notification(`${finalResult.tour.title || "Your tour"} is ready`, {
@@ -393,14 +414,14 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
       if (tour) {
         const next = { title: result.tour.title, public: result.tour.public };
         setMeta(next); setSavedMeta(next); setLink(result.tour.path);
-        setMessage(next.public ? "Saved. Anyone with the link sees this version." : "Saved. Only you can open it until you share it.");
-      } else setMessage(remove ? "The authored tour was removed. Visitors see the original space." : "Saved. Visitors see this tour now.");
+        notify(next.public ? "Saved. Anyone with the link sees this version." : "Saved. Only you can open it until you share it.");
+      } else notify(remove ? "The authored tour was removed. Visitors see the original space." : "Saved. Visitors see this tour now.");
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
 
+  /** Confirmed first in the footer's alert dialog. */
   async function deleteTour() {
-    if (!window.confirm(`Delete ${meta.title || "this tour"}? Its link stops working. The space itself is not changed.`)) return;
     setBusy(true); setError("");
     try {
       const response = await fetch(api, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" });
@@ -427,7 +448,7 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
         setMeta(next);
         setSavedMeta(next);
         setLink(result.tour.path);
-        setMessage(next.public ? "Anyone with the link can now open it." : "Private — only you can open it.");
+        notify(next.public ? "Anyone with the link can now open it." : "Private — only you can open it.");
       }
     } catch { /* fallback to Save button if offline */ }
   }
@@ -454,8 +475,9 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
     const fullUrl = new URL(targetPath, window.location.href).href;
     try {
       await navigator.clipboard.writeText(fullUrl);
-      setMessage("Playable link copied — anyone with the link can open it.");
+      notify("Playable link copied — anyone with the link can open it.");
     } catch {
+      // Shown in the footer to copy by hand.
       setMessage(fullUrl);
     }
   }
@@ -548,277 +570,531 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
   const hunt = draft.kind === "hunt";
   const starters = STARTER_PROMPTS[draft.kind];
 
-  return <div className="tour-builder">
-    <section className="tour-builder-view" aria-label="Space">
+  return <div className="dark grid h-dvh grid-cols-1 grid-rows-[minmax(260px,46dvh)_minmax(0,1fr)] overflow-hidden bg-background text-foreground [color-scheme:dark] min-[901px]:grid-cols-[minmax(0,1fr)_420px] min-[901px]:grid-rows-1">
+    <ThemeScope theme="dark" />
+    <section aria-label="Space" className="relative min-h-0 min-w-0 overflow-hidden bg-neutral-950 [&_.sphr-root]:absolute">
       <SphrApp configUrl={scene.bootstrapUrl} edits={viewerEdits} editor={editor} chrome={preview} revision={revision} preview={{ title: scene.title, image: scene.thumbnail }} />
-      {canEdit && <div className="builder-toolbar" data-preview={preview} role="toolbar" aria-label="Viewer tools">
-        <button type="button" aria-pressed={preview} onClick={() => setPreview((value) => !value)}><Eye size={18} aria-hidden="true" /> {preview ? "Back to editing" : "Preview as a visitor"}</button>
+      {canEdit && <div role="toolbar" aria-label="Viewer tools" data-preview={preview}
+        className={cn("viewer-glass absolute z-26 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-xl p-1 animate-in fade-in zoom-in-95 duration-200",
+          preview ? "right-3 bottom-3 sm:right-4 sm:bottom-4" : "top-3 left-3 sm:top-4 sm:left-4")}>
+        <Button type="button" variant={null} size="sm" className={TOOL} aria-pressed={preview} onClick={() => setPreview((value) => !value)}>
+          <Eye aria-hidden="true" /> {preview ? "Back to editing" : "Preview as a visitor"}
+        </Button>
         {!preview && selectedObject && <>
-          <button type="button" aria-pressed={gizmo === "translate"} onClick={() => setGizmo("translate")}><Move3d size={18} aria-hidden="true" /> Move</button>
-          <button type="button" aria-pressed={gizmo === "rotate"} onClick={() => setGizmo("rotate")}><Rotate3d size={18} aria-hidden="true" /> Turn</button>
-          <button type="button" aria-pressed={gizmo === "scale"} onClick={() => setGizmo("scale")}><Scale3d size={18} aria-hidden="true" /> Size</button>
-          <button type="button" aria-label="Deselect" onClick={() => session.current?.selectObject(null)}><X size={18} aria-hidden="true" /></button>
+          <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-white/15 animate-in fade-in" />
+          <ToolButton label="Move" pressed={gizmo === "translate"} onClick={() => setGizmo("translate")}><Move3d aria-hidden="true" /></ToolButton>
+          <ToolButton label="Turn" pressed={gizmo === "rotate"} onClick={() => setGizmo("rotate")}><Rotate3d aria-hidden="true" /></ToolButton>
+          <ToolButton label="Size" pressed={gizmo === "scale"} onClick={() => setGizmo("scale")}><Scale3d aria-hidden="true" /></ToolButton>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button type="button" variant={null} size="icon-sm" className={cn(TOOL, "size-9 px-0 animate-in fade-in zoom-in-95")} aria-label="Deselect" onClick={() => session.current?.selectObject(null)}><X aria-hidden="true" /></Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Deselect</TooltipContent>
+          </Tooltip>
         </>}
       </div>}
     </section>
 
-    <aside className="tour-builder-panel">
-      <div className="builder-scroll">
-        <nav aria-label="Builder"><a href={back.href}>← {back.label}</a>{tour && <a href={`/account/tours/${tour.id}/results`}>Class results</a>}<a href={link} target="_blank" rel="noreferrer">{tour ? (hunt ? "Open hunt ↗" : "Open tour ↗") : "View space ↗"}</a></nav>
-        <h1>{tour ? meta.title || "Untitled" : scene.title}</h1>
-        {tour && <p className="builder-space">On {tour.spaceTitle}</p>}
-        <div className="builder-kind" role="radiogroup" aria-label="What to make">
-          <button type="button" role="radio" aria-checked={!hunt} onClick={() => setKind("tour")}>Guided tour</button>
-          <button type="button" role="radio" aria-checked={hunt} onClick={() => setKind("hunt")}>Scavenger hunt</button>
+    {/* On phones the whole panel scrolls under the space, its tabs and Save pinned; on wider screens only its body scrolls. */}
+    <aside className="thin-scroll flex min-h-0 scroll-pt-14 flex-col overflow-y-auto overscroll-contain border-t bg-background min-[901px]:overflow-hidden min-[901px]:border-t-0 min-[901px]:border-l">
+      <header className="flex flex-none flex-col gap-2 border-b px-4 pt-2.5 pb-3.5 sm:px-5 sm:pt-3 sm:pb-4">
+        <nav aria-label="Builder" className="-mx-2 flex items-center gap-1">
+          <Button asChild variant="ghost" size="sm" className="group/back text-muted-foreground hover:text-foreground">
+            <a href={back.href}><ArrowLeft aria-hidden="true" className="transition-transform duration-200 group-hover/back:-translate-x-0.5" />{back.label}</a>
+          </Button>
+          <span className="ml-auto flex items-center gap-1">
+            {tour && <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
+              <a href={`/account/tours/${tour.id}/results`}><ChartBar aria-hidden="true" className="max-sm:hidden" />Class results</a>
+            </Button>}
+            <Button asChild variant="outline" size="sm" className="group/open">
+              <a href={link} target="_blank" rel="noreferrer">{tour ? (hunt ? "Open hunt" : "Open tour") : "View space"}<ArrowUpRight aria-hidden="true" className="transition-transform duration-200 group-hover/open:translate-x-0.5 group-hover/open:-translate-y-0.5" /></a>
+            </Button>
+          </span>
+        </nav>
+        <div className="min-w-0 animate-rise">
+          <h1 className="truncate text-lg leading-tight font-semibold tracking-tight">{tour ? meta.title || "Untitled" : scene.title}</h1>
+          {tour && <p className="mt-1 truncate text-sm text-muted-foreground">On {tour.spaceTitle}</p>}
         </div>
+      </header>
 
-        {tour && <div className="builder-settings">
-          <label>Title<input value={meta.title} maxLength={200} onChange={(event) => setMeta((current) => ({ ...current, title: event.target.value }))} /></label>
-          <div className="builder-kind" role="radiogroup" aria-label="Who can open it">
-            <button type="button" role="radio" aria-checked={!meta.public} onClick={() => void setSharing(false)}>Only you</button>
-            <button type="button" role="radio" aria-checked={meta.public} onClick={() => void setSharing(true)}>Anyone with the link</button>
-          </div>
-          {meta.public !== savedMeta.public
-            ? <p className="editor-help">{meta.public ? "Save to let anyone with the link open it." : "Save to make it private again."}</p>
-            : savedMeta.public && <button type="button" className="builder-quiet" onClick={() => void copyLink()}>Copy the link</button>}
-        </div>}
+      <div className="thin-scroll flex-1 min-[901px]:min-h-0 min-[901px]:scroll-pt-14 min-[901px]:overflow-y-auto min-[901px]:overscroll-contain">
+        <div className="flex flex-col gap-6 px-4 pt-4 pb-6 sm:px-5 sm:pt-5">
+          <Segmented label="What to make" options={[
+            { label: <><Route aria-hidden="true" />Guided tour</>, checked: !hunt, onSelect: () => setKind("tour") },
+            { label: <><Gem aria-hidden="true" />Scavenger hunt</>, checked: hunt, onSelect: () => setKind("hunt") }
+          ]} />
 
-        <form className="builder-agent" onSubmit={(event) => { event.preventDefault(); void askAgent(); }}>
-          <label htmlFor="agent-prompt">Tell your agent what to make</label>
-          {draft.stops.length === 0 && !thinking && agentReady && <div className="builder-starters" role="group" aria-label="Starter prompts">
-            {starters.map((item) => <button key={item.label} type="button" className="builder-starter-chip"
-              aria-pressed={prompt.trim() === item.prompt}
-              onClick={() => setPrompt(item.prompt)}><Sparkles size={13} aria-hidden="true" /> {item.label}</button>)}
-          </div>}
-          <textarea id="agent-prompt" value={prompt} rows={6} maxLength={6000} disabled={thinking || !agentReady}
-            placeholder={hunt
-              ? "Hide seven small treasures around this space for kids, with clues that rhyme, a hint for each and playful music."
-              : "Walk visitors through this space in seven stops, starting at the entrance. Sweep a scan of light across everything at the start, play calm music, and let sparkles follow the pointer."}
-            onChange={(event) => setPrompt(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void askAgent(); } }} />
-          {!agentReady && <p className="editor-help">No agent is connected to this site yet. You can still build the tour by hand below.</p>}
-          {agentReady && freeDrafts && !planLink ? <p className="editor-help">The agent drafts {freeDrafts} times a month for free. Building by hand below is always free.</p> : null}
-          {planLink && <p className="editor-help" role="status">You&apos;ve used this month&apos;s free drafts. Keep building by hand below, or <a href={planLink}>choose a plan</a> to keep drafting with the agent.</p>}
-          <button type="submit" className="builder-send" data-thinking={thinking || undefined} disabled={thinking || !prompt.trim() || !agentReady || !canEdit || Boolean(planLink)}>
-            {thinking ? <>
-              <span className="builder-spinner" aria-hidden="true" />
-              <span className="builder-send-status">{agentLogs[agentLogs.length - 1]?.text || "Your agent is working on it…"}</span>
-              <span className="builder-elapsed" aria-label={`${elapsedSec} seconds elapsed`}>{Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, "0")}</span>
-            </> : <><Send size={18} aria-hidden="true" /> {draft.stops.length === 0 ? (hunt ? "Generate scavenger hunt" : "Generate guided tour") : "Send"}</>}
-          </button>
-          {Boolean(tour) && (thinking || (turns.length > 0 && !error)) && <div className="builder-email-notice" data-state={thinking ? "running" : "done"} role="status" aria-live="polite">
-            <Mail size={18} className="builder-email-notice-icon" aria-hidden="true" />
-            <div className="builder-email-notice-body">
-              <strong>{thinking ? "We'll email you when your agent finishes" : "Draft saved & ready to share"}</strong>
-              <span>{thinking
-                ? "Your tour is saved automatically when the agent finishes — you can safely switch tabs or close this page."
-                : "We saved your draft, enabled link sharing, and emailed you a link."}</span>
-              {!thinking && <div className="builder-email-notice-actions">
-                <button type="button" className="builder-share-cta" onClick={() => void copyLink(true)}>Copy playable link</button>
-                <a href={link} target="_blank" rel="noreferrer" className="builder-share-open">{hunt ? "Play hunt ↗" : "Open tour ↗"}</a>
-              </div>}
+          {tour && <div className="flex flex-col gap-4 rounded-xl border bg-card/40 p-4">
+            <LabeledField label="Title"><Input value={meta.title} maxLength={200} onChange={(event) => setMeta((current) => ({ ...current, title: event.target.value }))} /></LabeledField>
+            <div className="flex flex-col gap-2">
+              <span aria-hidden="true" className="text-sm font-medium">Who can open it</span>
+              <Segmented label="Who can open it" options={[
+                { label: <><Lock aria-hidden="true" />Only you</>, checked: !meta.public, onSelect: () => void setSharing(false) },
+                { label: <><Globe aria-hidden="true" />Anyone with the link</>, checked: meta.public, onSelect: () => void setSharing(true) }
+              ]} />
+              {meta.public !== savedMeta.public
+                ? <p className="text-xs leading-relaxed text-muted-foreground animate-in fade-in">{meta.public ? "Save to let anyone with the link open it." : "Save to make it private again."}</p>
+                : savedMeta.public && <Button type="button" variant="link" size="sm" className="h-auto self-start px-0 text-muted-foreground hover:text-foreground has-[>svg]:px-0" onClick={() => void copyLink()}><Copy aria-hidden="true" />Copy the link</Button>}
             </div>
           </div>}
-          {agentLogs.length > 0 && <div className="builder-agent-log" data-state={thinking ? "running" : error ? "error" : "done"}>
-            <div className="builder-agent-log-head">
-              <span className="builder-agent-log-title">
-                <span className="builder-log-dot" aria-hidden="true" />
-                {thinking
-                  ? `Live agent log · Step ${agentLogs.length}`
-                  : error
-                    ? `Stopped after ${elapsedSec}s · ${agentLogs.length} step${agentLogs.length === 1 ? "" : "s"}`
-                    : `Drafted in ${elapsedSec}s · ${agentLogs.length} steps`}
-              </span>
-              {!thinking && <button type="button" className="builder-log-toggle" aria-expanded={logOpen} onClick={() => setLogOpen((open) => !open)}>
-                {logOpen ? "Hide log" : "Show log"}
-              </button>}
-            </div>
-            {(thinking || logOpen) && <ol className="builder-agent-log-list" role="log" aria-live="polite" aria-label="Agent progress" ref={logListRef}>
-              {agentLogs.map((entry, index) => {
-                const active = thinking && index === agentLogs.length - 1;
-                return <li key={index} data-active={active || undefined}>
-                  <span className="builder-log-icon" aria-hidden="true">{active ? <span className="builder-log-pulse" /> : "✓"}</span>
-                  <span className="builder-log-text">{entry.text.split(/("[^"]+")/g).map((part, i) =>
-                    part.startsWith('"') && part.endsWith('"') && part.length > 2
-                      ? <code key={i} className="builder-log-token">{part.slice(1, -1)}</code>
-                      : part
-                  )}</span>
-                  <span className="builder-log-time">+{entry.at}s</span>
-                </li>;
-              })}
-            </ol>}
-          </div>}
-          {turns.length > 0 && <ol className="builder-turns" aria-label="Conversation">
-            {turns.map((turn, index) => <li key={index}><p className="builder-turn-prompt">{turn.prompt}</p><p>{turn.reply}</p></li>)}
-          </ol>}
-        </form>
 
-        <div className="builder-tabs" role="tablist" aria-label="Tour parts">
-          {(["stops", "objects", "effects", "look", "sky", "map"] as Tab[]).map((value) => {
-            const count = value === "stops" ? draft.stops.length : value === "objects" ? draft.objects.length : value === "effects" ? draft.effects.length : null;
-            const label = value === "stops" ? (hunt ? "Clues" : "Stops") : value === "objects" ? "Objects" : value === "effects" ? "Effects" : value === "look" ? "Look" : value === "sky" ? "Sky" : "Map";
-            return <button key={value} role="tab" type="button" aria-selected={tab === value} data-updated={justUpdated && count !== null && count > 0 ? "true" : undefined} onClick={() => setTab(value)}>
-              {label}{count !== null && <> <span className="builder-tab-count">{count}</span></>}
-            </button>;
-          })}
-        </div>
-
-        {tab === "stops" && <div role="tabpanel" className="builder-list">
-          {draft.stops.map((stop, index) => {
-            const open = openStop === stop.id;
-            const current = state?.activePointIndex === index;
-            return <article key={stop.id} className={`builder-card${open ? " open" : ""}${current ? " current" : ""}`}>
-              <header>
-                <button type="button" className="builder-card-title" aria-expanded={open} onClick={() => { setOpenStop(open ? null : stop.id); void session.current?.goToStop(index); }}>
-                  <span className="builder-index">{index + 1}</span>{stop.title || (hunt ? "Untitled clue" : "Untitled stop")}
-                </button>
-                <span className="builder-card-actions">
-                  <button type="button" aria-label="Move up" disabled={index === 0} onClick={() => moveStop(index, -1)}><ArrowUp size={16} /></button>
-                  <button type="button" aria-label="Move down" disabled={index === draft.stops.length - 1} onClick={() => moveStop(index, 1)}><ArrowDown size={16} /></button>
-                </span>
-              </header>
-              {open && <div className="builder-card-body">
-                <label>Title<input value={stop.title} maxLength={200} onChange={(event) => patchStop(stop.id, { title: event.target.value })} /></label>
-                <label>{hunt ? "Clue" : "Text"}<textarea rows={5} value={stop.text} maxLength={4000} onChange={(event) => patchStop(stop.id, { text: event.target.value })} /></label>
-                {!hunt && <label>More detail<textarea rows={2} value={stop.detail ?? ""} maxLength={4000} onChange={(event) => patchStop(stop.id, { detail: event.target.value })} /></label>}
-                {hunt && <>
-                  <label>Object to find<select value={stop.find?.objectId ?? ""} onChange={(event) => patchStop(stop.id, { find: event.target.value ? { ...stop.find, objectId: event.target.value } : undefined })}>
-                    <option value="">Choose an object</option>
-                    {draft.objects.map((object) => <option key={object.id} value={object.id}>{object.name}</option>)}
-                  </select></label>
-                  <label>Hint<textarea rows={2} value={stop.find?.hint ?? ""} maxLength={1000} disabled={!stop.find} onChange={(event) => stop.find && patchStop(stop.id, { find: { ...stop.find, hint: event.target.value } })} /></label>
-                  <label>When it is found<textarea rows={3} value={stop.find?.found ?? ""} maxLength={4000} disabled={!stop.find} onChange={(event) => stop.find && patchStop(stop.id, { find: { ...stop.find, found: event.target.value } })} /></label>
-                </>}
-                {draft.objects.length > 0 && <fieldset><legend>Objects shown here</legend><div className="builder-chips">
-                  {draft.objects.filter((object) => !object.always).map((object) => <button type="button" key={object.id} aria-pressed={stop.objects.includes(object.id)} onClick={() => patchStop(stop.id, { objects: toggle(stop.objects, object.id) })}>{object.name}</button>)}
-                </div></fieldset>}
-                <fieldset><legend>From above</legend>
-                  <label className="builder-check"><input type="checkbox" checked={Boolean(stop.view.earth)} disabled={!draft.place}
-                    onChange={(event) => {
-                      patchStop(stop.id, { view: { ...stop.view, earth: event.target.checked ? { range: EARTH_RANGE.default } : undefined } });
-                      setTimeout(() => void session.current?.goToStop(index), 400);
-                    }} /> Fly up over the map at this stop</label>
-                  {!draft.place && <p className="editor-help">Put the space on the map first, in the Map tab.</p>}
-                  {stop.view.earth && <label>Height above the ground, {stop.view.earth.range} m<input type="range" min={100} max={5000} step={50} value={Math.min(5000, stop.view.earth.range)}
-                    onChange={(event) => patchStop(stop.id, { view: { ...stop.view, earth: { range: Number(event.target.value) } } })}
-                    onPointerUp={() => void session.current?.goToStop(index)} /></label>}
-                </fieldset>
-                {hasReconstruction && <fieldset><legend>Reconstruction</legend>
-                  {/* A guided tour shows it only at the stops that ask for it. */}
-                  <label className="builder-check"><input type="checkbox" checked={stop.view.reconstruction === true}
-                    onChange={(event) => {
-                      patchStop(stop.id, { view: { ...stop.view, reconstruction: event.target.checked } });
-                      setTimeout(() => void session.current?.goToStop(index), 400);
-                    }} /> Show the reconstruction here</label>
-                  {stop.view.reconstruction && Boolean(state?.reconstruction?.variants?.length) &&
-                    <label>Period<select value={stop.view.reconstructionVariant ?? state?.reconstruction?.variants?.[0]?.id}
-                      onChange={(event) => patchStop(stop.id, { view: { ...stop.view, reconstructionVariant: event.target.value } })}>
-                      {state?.reconstruction?.variants?.map((variant) => <option key={variant.id} value={variant.id}>{variant.title}</option>)}
-                    </select></label>}
-                </fieldset>}
-                {draft.effects.length > 0 && <fieldset><legend>Effects here</legend><div className="builder-chips">
-                  {draft.effects.filter((effect) => !effect.always).map((effect) => <button type="button" key={effect.id} aria-pressed={stop.effects.includes(effect.id)} onClick={() => patchStop(stop.id, { effects: toggle(stop.effects, effect.id) })}>{effect.name || effectEntry(effect.type)?.label || effect.type}</button>)}
-                </div></fieldset>}
-                <div className="builder-row">
-                  <button type="button" onClick={() => { const view = session.current?.cameraView(); if (view) patchStop(stop.id, { view }); setMessage("This stop now opens on the current view."); }}><Camera size={16} aria-hidden="true" /> Use the current view</button>
-                  <button type="button" className="builder-danger" onClick={() => setDraft((current) => ({ ...current, stops: current.stops.filter((item) => item.id !== stop.id) }), true)}><Trash2 size={16} aria-hidden="true" /> Remove</button>
-                </div>
-              </div>}
-            </article>;
-          })}
-          <button type="button" className="builder-add" disabled={!canEdit} onClick={addStop}><Plus size={16} aria-hidden="true" /> {hunt ? "Add a clue at the current view" : "Add a stop at the current view"}</button>
-          <label className="builder-finale">{hunt ? "When everything is found" : "After the last stop"}<textarea rows={3} value={draft.finale ?? ""} maxLength={4000} onChange={(event) => setDraft((current) => ({ ...current, finale: event.target.value }))} /></label>
-        </div>}
-
-        {tab === "objects" && <div role="tabpanel" className="builder-list">
-          <button type="button" className="builder-add" disabled={!canEdit} aria-expanded={adding} onClick={() => setAdding((value) => !value)}><Plus size={16} aria-hidden="true" /> Add an object where you are looking</button>
-          {adding && <div className="builder-picker">
-            <p className="builder-picker-heading">Shapes</p>
-            <div className="builder-grid">{shapeEntries().map((entry) => <button type="button" key={entry.shape} onClick={() => addObject({ kind: "shape", shape: entry.shape, ...(entry.text ? { text: "Your text here" } : {}) }, entry.label)}><span className="builder-swatch" style={{ background: entry.color }} />{entry.label}</button>)}</div>
-            {library.length > 0 && <LibraryPicker library={library} onAdd={(model) => addObject({ kind: "model", url: model.url }, model.name)} />}
-            <ModelUrl onAdd={(url) => addObject({ kind: "model", url }, url.split("/").pop()?.replace(/\.(glb|gltf)(\?.*)?$/i, "") || "Model")} />
-            {tour && <ModelUpload api={api} onAdd={(url, name) => addObject({ kind: "model", url }, name)} onError={setError} />}
-          </div>}
-          {draft.objects.map((object) => <article key={object.id} className={`builder-card${selected === object.id ? " open current" : ""}`}>
-            <header><button type="button" className="builder-card-title" onClick={() => {
-              if (selected === object.id) { session.current?.selectObject(null); return; }
-              session.current?.selectObject(object.id);
-              session.current?.lookAtObject(object.id);
-            }}>{object.name}</button>
-              <span className="builder-card-actions"><button type="button" aria-label={`Remove ${object.name}`} onClick={() => removeObject(object.id)}><Trash2 size={16} /></button></span></header>
-            {selected === object.id && <div className="builder-card-body">
-              <label>Name<input value={object.name} maxLength={120} onChange={(event) => patchObject(object.id, { name: event.target.value })} /></label>
-              {object.source.kind === "shape" && <div className="builder-row">
-                <label className="builder-color">Color<input type="color" value={object.source.color ?? shapeEntry(object.source.shape)?.color ?? "#ffffff"} onChange={(event) => patchObject(object.id, { source: { ...object.source as Extract<PlacedObject["source"], { kind: "shape" }>, color: event.target.value } })} /></label>
-              </div>}
-              {object.source.kind === "shape" && shapeEntry(object.source.shape)?.text && <label>Sign text<textarea rows={2} maxLength={300} value={object.source.text ?? ""} onChange={(event) => patchObject(object.id, { source: { ...object.source as Extract<PlacedObject["source"], { kind: "shape" }>, text: event.target.value } })} /></label>}
-              <label>Label on hover<input value={object.label ?? ""} maxLength={300} onChange={(event) => patchObject(object.id, { label: event.target.value })} /></label>
-              <div className="builder-row">
-                <label>Motion<select value={object.idle ?? "none"} onChange={(event) => patchObject(object.id, { idle: event.target.value as PlacedObject["idle"] })}>
-                  <option value="none">Still</option><option value="spin">Spin</option><option value="bob">Bob</option><option value="float">Float</option>
-                </select></label>
-                <label className="builder-check"><input type="checkbox" checked={Boolean(object.always)} onChange={(event) => patchObject(object.id, { always: event.target.checked })} /> Always shown</label>
-              </div>
-              {(() => {
-                const source = object.source;
-                const clips = source.kind === "model" ? library.find((model) => model.url === source.url)?.animations ?? [] : [];
-                return clips.length > 1 && <label>Animation<select value={object.animation ?? ""} onChange={(event) => patchObject(object.id, { animation: event.target.value || undefined })}>
-                  <option value="">Default</option>{clips.map((clip) => <option key={clip} value={clip}>{clip}</option>)}
-                </select></label>;
-              })()}
-              <Transform label="Position (m)" value={object.position} step={0.05} onChange={(position) => patchObject(object.id, { position })} />
-              <Transform label="Turn (degrees)" value={object.rotation} step={5} onChange={(rotation) => patchObject(object.id, { rotation })} />
-              <Transform label="Size" value={object.scale} step={0.1} onChange={(scale) => patchObject(object.id, { scale: scale.map((value) => Math.max(0.001, value)) as Vec3 })} />
-              <button type="button" onClick={() => { const spot = session.current?.resolveAnchor({ x: 0.5, y: 0.62 }); if (spot) patchObject(object.id, { position: spot.position }); }}>Drop it where I am looking</button>
+          <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void askAgent(); }}>
+            <label htmlFor="agent-prompt" className="flex items-center gap-2 text-sm font-medium"><Sparkles aria-hidden="true" className="size-4 text-muted-foreground" />Tell your agent what to make</label>
+            {draft.stops.length === 0 && !thinking && agentReady && <div className="flex flex-wrap gap-1.5" role="group" aria-label="Starter prompts">
+              {starters.map((item, index) => <Button key={item.label} type="button" variant={null} size={null} className={cn(CHIP, "animate-rise")} style={{ animationDelay: `${index * 50}ms` }}
+                aria-pressed={prompt.trim() === item.prompt}
+                onClick={() => setPrompt(item.prompt)}><Sparkles aria-hidden="true" className="size-3.5" /> {item.label}</Button>)}
             </div>}
-          </article>)}
-          {!draft.objects.length && <p className="editor-help">Place shapes, library models or your own glTF models. Select one in the space to move, turn or resize it.</p>}
-        </div>}
-
-        {tab === "look" && <LookPanel draft={draft} stop={activeStop ?? null} splatSpace={splatSpace} ready={Boolean(canEdit)}
-          thumbnails={(ids) => session.current?.lookThumbnails(ids, 200) ?? {}}
-          onChange={(look, stopId) => {
-            if (stopId) patchStop(stopId, { look });
-            else setDraft((current) => ({ ...current, look }));
-          }} />}
-
-        {tab === "sky" && <SkyPanel draft={draft} stop={activeStop ?? null} ready={Boolean(canEdit)} upload={tour ? `${api}/skies` : null}
-          heading={() => session.current?.cameraView()?.rotation.azimuth ?? null}
-          support={() => session.current?.skySupport() ?? Promise.resolve({ panoramas: false, outlines: false })} onError={setError}
-          onChange={(sky, stopId) => {
-            if (stopId) patchStop(stopId, { sky });
-            else setDraft((current) => ({ ...current, sky }), true);
-          }} />}
-
-        {tab === "map" && <MapPanel place={draft.place} nodeId={state?.activeNodeId} ready={Boolean(canEdit)}
-          onChange={(place) => setDraft((current) => ({ ...current, place }), true)}
-          onShow={() => {
-            void session.current?.showEarth().then((shown) => { if (!shown) setError("The map could not load here. Check the coordinates, then try again."); });
-          }} />}
-
-        {tab === "effects" && <div role="tabpanel" className="builder-list">
-          <label className="builder-add-effect">Add an effect<select value="" disabled={!canEdit} onChange={(event) => { if (event.target.value) addEffect(event.target.value); }}>
-            <option value="">Choose an effect</option>
-            {effectEntries().filter((entry) => !entry.retired).map((entry) => <option key={entry.type} value={entry.type} disabled={entry.requires === "splats" && !splatSpace}>{entry.label}{entry.requires === "splats" && !splatSpace ? " (splat spaces)" : ""}</option>)}
-          </select></label>
-          {draft.effects.map((effect) => <EffectCard key={effect.id} effect={effect} objects={draft.objects} objectName={objectName}
-            onPreview={(source) => void session.current?.previewSound(source)} onPlay={() => session.current?.previewEffect(effect.id)}
-            onChange={(patch) => patchEffect(effect.id, patch)} onRemove={() => removeEffect(effect.id)}
-            onHere={() => { const spot = session.current?.resolveAnchor({ x: 0.5, y: 0.6 }); if (spot) patchEffect(effect.id, { target: { kind: "point", position: spot.position } }); }} />)}
-          {!draft.effects.length && <p className="editor-help">Effects added while a stop is open run at that stop. Effects added with no stops run all the time.</p>}
-        </div>}
-      </div>
-
-      <div className="builder-footer">
-        <div className="editor-feedback" aria-live="polite">{message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}</div>
-        <div className="builder-row">
-          {tour ? <button type="button" className="builder-quiet" disabled={busy} onClick={() => void deleteTour()}>Delete</button>
-            : saved.experience && <button type="button" className="builder-quiet" disabled={busy} onClick={() => { if (window.confirm("Remove the authored tour? Visitors will see the space as it was.")) void save(true); }}>Remove tour</button>}
-          <button type="button" className="editor-save" disabled={busy || !dirty} onClick={() => void save()}>{busy ? <><span className="builder-spinner builder-spinner-sm" aria-hidden="true" /> Saving…</> : dirty ? "Save" : "Saved"}</button>
+            <InputGroup data-thinking={thinking || undefined} className="relative transition-[color,box-shadow,border-color] duration-300 data-[thinking]:border-info/40 data-[thinking]:ring-[3px] data-[thinking]:ring-info/10">
+              <InputGroupTextarea id="agent-prompt" value={prompt} rows={6} maxLength={6000} disabled={thinking || !agentReady}
+                className="max-h-72 min-h-28 leading-relaxed sm:min-h-36"
+                placeholder={hunt
+                  ? "Hide seven small treasures around this space for kids, with clues that rhyme, a hint for each and playful music."
+                  : "Walk visitors through this space in seven stops, starting at the entrance. Sweep a scan of light across everything at the start, play calm music, and let sparkles follow the pointer."}
+                onChange={(event) => setPrompt(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void askAgent(); } }} />
+              <InputGroupAddon align="block-end" className="cursor-default gap-2">
+                {!thinking && <ShortcutHint />}
+                <Button type="submit" size="sm" data-thinking={thinking || undefined} disabled={thinking || !prompt.trim() || !agentReady || !canEdit || Boolean(planLink)}
+                  className={cn("group/send ml-auto", thinking && "ml-0 min-w-0 flex-1 cursor-progress justify-start gap-2.5 bg-transparent px-0 font-normal text-foreground hover:bg-transparent disabled:opacity-100 has-[>svg]:px-0")}>
+                  {thinking ? <>
+                    <Spinner aria-hidden="true" className="text-info" />
+                    <span className="min-w-0 flex-1 truncate text-left">{agentLogs[agentLogs.length - 1]?.text || "Your agent is working on it…"}</span>
+                    <Badge variant="secondary" className="font-mono tabular-nums" aria-label={`${elapsedSec} seconds elapsed`}>{Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, "0")}</Badge>
+                  </> : <><Send aria-hidden="true" className="transition-transform duration-200 group-hover/send:translate-x-0.5 group-hover/send:-translate-y-0.5" /> {draft.stops.length === 0 ? (hunt ? "Generate scavenger hunt" : "Generate guided tour") : "Send"}</>}
+                </Button>
+              </InputGroupAddon>
+              {thinking && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden rounded-b-md">
+                <span className="block h-full w-2/5 animate-shimmer bg-linear-to-r from-transparent via-info to-transparent" />
+              </span>}
+            </InputGroup>
+            {!agentReady && <p className={NOTE}>No agent is connected to this site yet. You can still build the tour by hand below.</p>}
+            {agentReady && freeDrafts && !planLink ? <p className={NOTE}>The agent drafts {freeDrafts} times a month for free. Building by hand below is always free.</p> : null}
+            {planLink && <Alert role="status" className="animate-in fade-in slide-in-from-bottom-1 duration-300">
+              <Info aria-hidden="true" />
+              <AlertDescription className="text-foreground/80">
+                <p>You&apos;ve used this month&apos;s free drafts. Keep building by hand below, or <a href={planLink} className="font-medium text-foreground underline underline-offset-4">choose a plan</a> to keep drafting with the agent.</p>
+              </AlertDescription>
+            </Alert>}
+            {Boolean(tour) && (thinking || (turns.length > 0 && !error)) && <Alert data-state={thinking ? "running" : "done"} role="status" aria-live="polite"
+              className={cn("animate-in fade-in slide-in-from-bottom-1 duration-300", thinking ? "border-info/30 bg-info/5 [&>svg]:text-info" : "border-success/30 bg-success/5 [&>svg]:text-success")}>
+              <Mail aria-hidden="true" />
+              <AlertTitle className="line-clamp-none"><strong className="font-medium">{thinking ? "We'll email you when your agent finishes" : "Draft saved & ready to share"}</strong></AlertTitle>
+              <AlertDescription>
+                <span>{thinking
+                  ? "Your tour is saved automatically when the agent finishes — you can safely switch tabs or close this page."
+                  : "We saved your draft, enabled link sharing, and emailed you a link."}</span>
+                {!thinking && <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Button type="button" size="sm" onClick={() => void copyLink(true)}><Copy aria-hidden="true" />Copy playable link</Button>
+                  <Button asChild variant="outline" size="sm" className="group/open">
+                    <a href={link} target="_blank" rel="noreferrer">{hunt ? "Play hunt" : "Open tour"}<ArrowUpRight aria-hidden="true" className="transition-transform duration-200 group-hover/open:translate-x-0.5 group-hover/open:-translate-y-0.5" /></a>
+                  </Button>
+                </div>}
+              </AlertDescription>
+            </Alert>}
+            {agentLogs.length > 0 && <div data-state={thinking ? "running" : error ? "error" : "done"}
+              className="overflow-hidden rounded-lg border bg-card/40 text-sm transition-colors duration-300 animate-in fade-in data-[state=error]:border-destructive/40 data-[state=running]:border-info/30">
+              <div className="flex min-h-10 items-center justify-between gap-2 bg-muted/40 px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                <span className="inline-flex items-center gap-2 tabular-nums">
+                  <span aria-hidden="true" className="relative flex size-2">
+                    {thinking && <span className="absolute inline-flex size-full animate-ping rounded-full bg-info opacity-60" />}
+                    <span className={cn("relative inline-flex size-2 rounded-full transition-colors", thinking ? "bg-info" : error ? "bg-destructive" : "bg-success")} />
+                  </span>
+                  {thinking
+                    ? `Live agent log · Step ${agentLogs.length}`
+                    : error
+                      ? `Stopped after ${elapsedSec}s · ${agentLogs.length} step${agentLogs.length === 1 ? "" : "s"}`
+                      : `Drafted in ${elapsedSec}s · ${agentLogs.length} steps`}
+                </span>
+                {!thinking && <Button type="button" variant="ghost" size="xs" className="text-muted-foreground hover:text-foreground" aria-expanded={logOpen} onClick={() => setLogOpen((open) => !open)}>
+                  {logOpen ? "Hide log" : "Show log"}<ChevronDown aria-hidden="true" className={cn("transition-transform duration-200", logOpen && "rotate-180")} />
+                </Button>}
+              </div>
+              <Collapsible open={thinking || logOpen}>
+                <CollapsibleContent className={COLLAPSE}>
+                  <ol className="thin-scroll flex max-h-46 flex-col gap-1.5 overflow-y-auto scroll-smooth border-t px-3 py-2.5" role="log" aria-live="polite" aria-label="Agent progress" ref={logListRef}>
+                    {agentLogs.map((entry, index) => {
+                      const active = thinking && index === agentLogs.length - 1;
+                      const stopped = !thinking && Boolean(error) && index === agentLogs.length - 1;
+                      return <li key={index} data-active={active || undefined}
+                        className="grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-2 leading-5 text-muted-foreground animate-in fade-in slide-in-from-bottom-1 duration-200 data-[active]:font-medium data-[active]:text-foreground">
+                        <span className="flex h-5 items-center justify-center" aria-hidden="true">
+                          {active ? <span className="size-1.5 animate-pulse rounded-full bg-info shadow-[0_0_0_3px] shadow-info/25" />
+                            : stopped ? <X className="size-3.5 text-destructive" /> : <Check className="size-3.5 text-success" />}
+                        </span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{entry.text.split(/("[^"]+")/g).map((part, i) =>
+                          part.startsWith('"') && part.endsWith('"') && part.length > 2
+                            ? <code key={i} className="rounded-sm border border-info/30 bg-info/10 px-1 py-px font-mono text-[0.85em] text-info">{part.slice(1, -1)}</code>
+                            : part
+                        )}</span>
+                        <span className="text-[11px] tabular-nums text-muted-foreground/70">+{entry.at}s</span>
+                      </li>;
+                    })}
+                  </ol>
+                </CollapsibleContent>
+              </Collapsible>
+            </div>}
+            {turns.length > 0 && <ol className="flex flex-col gap-4 pt-1" aria-label="Conversation">
+              {turns.map((turn, index) => <li key={index} className="flex flex-col gap-2 animate-in fade-in slide-in-from-bottom-1 duration-300">
+                <p className="ml-auto max-w-[88%] rounded-xl rounded-br-sm bg-secondary px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap text-secondary-foreground [overflow-wrap:anywhere]">{turn.prompt}</p>
+                <p className="text-sm leading-relaxed text-foreground/90 [overflow-wrap:anywhere] empty:hidden">{turn.reply}</p>
+              </li>)}
+            </ol>}
+          </form>
         </div>
+
+        <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)} className="gap-0">
+          <div className="sticky top-0 z-10 border-b bg-background/95 px-2 backdrop-blur-sm supports-[backdrop-filter]:bg-background/80 sm:px-3">
+            <TabsList variant="line" aria-label="Tour parts" className="w-full justify-start gap-0 overflow-x-auto overflow-y-hidden p-0 [scrollbar-width:none] group-data-[orientation=horizontal]/tabs:h-11 [&::-webkit-scrollbar]:hidden">
+              {(["stops", "objects", "effects", "look", "sky", "map"] as Tab[]).map((value) => {
+                const count = value === "stops" ? draft.stops.length : value === "objects" ? draft.objects.length : value === "effects" ? draft.effects.length : null;
+                const label = value === "stops" ? (hunt ? "Clues" : "Stops") : value === "objects" ? "Objects" : value === "effects" ? "Effects" : value === "look" ? "Look" : value === "sky" ? "Sky" : "Map";
+                const updated = justUpdated && count !== null && count > 0;
+                return <TabsTrigger key={value} value={value} data-updated={updated ? "true" : undefined}
+                  className="h-full gap-1 px-1.5 max-sm:text-[13px] group-data-[orientation=horizontal]/tabs:after:-bottom-px">
+                  {label}{count !== null && <> <span className={cn("inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full px-1 text-[10px] leading-none font-semibold tabular-nums transition-colors duration-300",
+                    updated ? "animate-pop bg-info text-neutral-950" : tab === value ? "bg-foreground/15 text-foreground" : "bg-muted text-muted-foreground")}>{count}</span></>}
+                </TabsTrigger>;
+              })}
+            </TabsList>
+          </div>
+
+          <TabsContent value="stops" className={PANEL}>
+            {draft.stops.map((stop, index) => {
+              const open = openStop === stop.id;
+              const current = state?.activePointIndex === index;
+              return <Collapsible key={stop.id} open={open} asChild>
+                <article data-current={current || undefined} className={cn(CARD, "animate-rise")} style={{ animationDelay: `${Math.min(index, 12) * 30}ms` }}>
+                  {current && <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-info animate-in fade-in" />}
+                  <header className="flex items-center gap-1 pr-1.5">
+                    <button type="button" className={ROW_BUTTON} aria-expanded={open} onClick={() => { setOpenStop(open ? null : stop.id); void session.current?.goToStop(index); }}>
+                      <span className={cn(MEDIA, "text-xs font-semibold tabular-nums", current && "bg-info text-neutral-950 group-data-[state=open]/card:bg-info group-data-[state=open]/card:text-neutral-950")}>{index + 1}</span>
+                      <span className="min-w-0 flex-1 truncate">{stop.title || (hunt ? "Untitled clue" : "Untitled stop")}</span>
+                      <ChevronDown aria-hidden="true" className={CHEVRON} />
+                    </button>
+                    <span className="flex">
+                      <IconButton label="Move up" disabled={index === 0} onClick={() => moveStop(index, -1)}><ArrowUp aria-hidden="true" /></IconButton>
+                      <IconButton label="Move down" disabled={index === draft.stops.length - 1} onClick={() => moveStop(index, 1)}><ArrowDown aria-hidden="true" /></IconButton>
+                    </span>
+                  </header>
+                  <CollapsibleContent className={COLLAPSE}>
+                    <div className={BODY}>
+                      <LabeledField label="Title"><Input value={stop.title} maxLength={200} onChange={(event) => patchStop(stop.id, { title: event.target.value })} /></LabeledField>
+                      <LabeledField label={hunt ? "Clue" : "Text"}><Textarea rows={5} className="min-h-28" value={stop.text} maxLength={4000} onChange={(event) => patchStop(stop.id, { text: event.target.value })} /></LabeledField>
+                      {!hunt && <LabeledField label="More detail"><Textarea rows={2} className="min-h-16" value={stop.detail ?? ""} maxLength={4000} onChange={(event) => patchStop(stop.id, { detail: event.target.value })} /></LabeledField>}
+                      {hunt && <>
+                        <LabeledField label="Object to find">
+                          <Choice value={stop.find?.objectId ?? ""} onChange={(value) => patchStop(stop.id, { find: value ? { ...stop.find, objectId: value } : undefined })}
+                            items={[{ value: "", label: "Choose an object" }, ...draft.objects.map((object) => ({ value: object.id, label: object.name }))]} />
+                        </LabeledField>
+                        <LabeledField label="Hint"><Textarea rows={2} className="min-h-16" value={stop.find?.hint ?? ""} maxLength={1000} disabled={!stop.find} onChange={(event) => stop.find && patchStop(stop.id, { find: { ...stop.find, hint: event.target.value } })} /></LabeledField>
+                        <LabeledField label="When it is found"><Textarea rows={3} className="min-h-20" value={stop.find?.found ?? ""} maxLength={4000} disabled={!stop.find} onChange={(event) => stop.find && patchStop(stop.id, { find: { ...stop.find, found: event.target.value } })} /></LabeledField>
+                      </>}
+                      {draft.objects.length > 0 && <Group legend="Objects shown here"><div className="flex flex-wrap gap-1.5">
+                        {draft.objects.filter((object) => !object.always).map((object) => <ChipToggle key={object.id} pressed={stop.objects.includes(object.id)} onPressedChange={() => patchStop(stop.id, { objects: toggle(stop.objects, object.id) })}>{object.name}</ChipToggle>)}
+                      </div></Group>}
+                      <Group legend="From above">
+                        <CheckRow checked={Boolean(stop.view.earth)} disabled={!draft.place}
+                          onChange={(checked) => {
+                            patchStop(stop.id, { view: { ...stop.view, earth: checked ? { range: EARTH_RANGE.default } : undefined } });
+                            setTimeout(() => void session.current?.goToStop(index), 400);
+                          }}>Fly up over the map at this stop</CheckRow>
+                        {!draft.place && <p className={NOTE}>Put the space on the map first, in the Map tab.</p>}
+                        {stop.view.earth && <LabeledField label={`Height above the ground, ${stop.view.earth.range} m`} className="mt-1"><Range min={100} max={5000} step={50} value={Math.min(5000, stop.view.earth.range)}
+                          onChange={(event) => patchStop(stop.id, { view: { ...stop.view, earth: { range: Number(event.target.value) } } })}
+                          onPointerUp={() => void session.current?.goToStop(index)} /></LabeledField>}
+                      </Group>
+                      {hasReconstruction && <Group legend="Reconstruction">
+                        {/* A guided tour shows it only at the stops that ask for it. */}
+                        <CheckRow checked={stop.view.reconstruction === true}
+                          onChange={(checked) => {
+                            patchStop(stop.id, { view: { ...stop.view, reconstruction: checked } });
+                            setTimeout(() => void session.current?.goToStop(index), 400);
+                          }}>Show the reconstruction here</CheckRow>
+                        {stop.view.reconstruction && Boolean(state?.reconstruction?.variants?.length) &&
+                          <LabeledField label="Period"><Choice value={stop.view.reconstructionVariant ?? state?.reconstruction?.variants?.[0]?.id ?? ""}
+                            onChange={(value) => patchStop(stop.id, { view: { ...stop.view, reconstructionVariant: value } })}
+                            items={(state?.reconstruction?.variants ?? []).map((variant) => ({ value: variant.id, label: variant.title }))} /></LabeledField>}
+                      </Group>}
+                      {draft.effects.length > 0 && <Group legend="Effects here"><div className="flex flex-wrap gap-1.5">
+                        {draft.effects.filter((effect) => !effect.always).map((effect) => <ChipToggle key={effect.id} pressed={stop.effects.includes(effect.id)} onPressedChange={() => patchStop(stop.id, { effects: toggle(stop.effects, effect.id) })}>{effect.name || effectEntry(effect.type)?.label || effect.type}</ChipToggle>)}
+                      </div></Group>}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Button type="button" variant="outline" size="sm" onClick={() => { const view = session.current?.cameraView(); if (view) patchStop(stop.id, { view }); notify("This stop now opens on the current view."); }}><Camera aria-hidden="true" /> Use the current view</Button>
+                        <Button type="button" variant="ghost" size="sm" className={cn(DANGER, "ml-auto")} onClick={() => setDraft((current) => ({ ...current, stops: current.stops.filter((item) => item.id !== stop.id) }), true)}><Trash2 aria-hidden="true" /> Remove</Button>
+                      </div>
+                    </div>
+                  </CollapsibleContent>
+                </article>
+              </Collapsible>;
+            })}
+            <Button type="button" variant="outline" className={ADD} disabled={!canEdit} onClick={addStop}><Plus aria-hidden="true" className="transition-transform duration-200 group-hover/add:rotate-90" /> {hunt ? "Add a clue at the current view" : "Add a stop at the current view"}</Button>
+            <LabeledField label={hunt ? "When everything is found" : "After the last stop"} className="mt-4"><Textarea rows={3} className="min-h-20" value={draft.finale ?? ""} maxLength={4000} onChange={(event) => setDraft((current) => ({ ...current, finale: event.target.value }))} /></LabeledField>
+          </TabsContent>
+
+          <TabsContent value="objects" className={PANEL}>
+            <Button type="button" variant="outline" className={ADD} disabled={!canEdit} aria-expanded={adding} onClick={() => setAdding((value) => !value)}><Plus aria-hidden="true" className={cn("transition-transform duration-200", adding ? "rotate-45" : "group-hover/add:rotate-90")} /> Add an object where you are looking</Button>
+            {adding && <div className="flex flex-col gap-5 rounded-lg border bg-card/40 p-3 animate-in fade-in slide-in-from-top-1 duration-200">
+              <div className="flex flex-col gap-2">
+                <p className={HEADING}>Shapes</p>
+                <div className={GRID}>{shapeEntries().map((entry) => <Button type="button" variant="outline" size="sm" className={TILE} key={entry.shape} onClick={() => addObject({ kind: "shape", shape: entry.shape, ...(entry.text ? { text: "Your text here" } : {}) }, entry.label)}><span className="size-4 flex-none rounded-sm ring-1 ring-white/20" style={{ background: entry.color }} /><span className="line-clamp-2">{entry.label}</span></Button>)}</div>
+              </div>
+              {library.length > 0 && <LibraryPicker library={library} onAdd={(model) => addObject({ kind: "model", url: model.url }, model.name)} />}
+              <ModelUrl onAdd={(url) => addObject({ kind: "model", url }, url.split("/").pop()?.replace(/\.(glb|gltf)(\?.*)?$/i, "") || "Model")} />
+              {tour && <ModelUpload api={api} onAdd={(url, name) => addObject({ kind: "model", url }, name)} onError={setError} />}
+            </div>}
+            {draft.objects.map((object) => {
+              const open = selected === object.id;
+              return <Collapsible key={object.id} open={open} asChild>
+                <article className={cn(CARD, "animate-rise")}>
+                  <header className="flex items-center gap-1 pr-1.5"><button type="button" className={ROW_BUTTON} onClick={() => {
+                    if (selected === object.id) { session.current?.selectObject(null); return; }
+                    session.current?.selectObject(object.id);
+                    session.current?.lookAtObject(object.id);
+                  }}>
+                    <span aria-hidden="true" className={MEDIA}>{object.source.kind === "shape"
+                      ? <span className="size-3 rounded-[3px] ring-1 ring-white/20" style={{ background: object.source.color ?? shapeEntry(object.source.shape)?.color }} />
+                      : <Box className="size-3.5" />}</span>
+                    <span className="min-w-0 flex-1 truncate">{object.name}</span>
+                  </button>
+                    <IconButton label={`Remove ${object.name}`} className={DANGER} onClick={() => removeObject(object.id)}><Trash2 aria-hidden="true" /></IconButton></header>
+                  <CollapsibleContent className={COLLAPSE}>
+                    <div className={BODY}>
+                      <LabeledField label="Name"><Input value={object.name} maxLength={120} onChange={(event) => patchObject(object.id, { name: event.target.value })} /></LabeledField>
+                      {object.source.kind === "shape" && <ColorField label="Color" value={object.source.color ?? shapeEntry(object.source.shape)?.color ?? "#ffffff"} onChange={(color) => patchObject(object.id, { source: { ...object.source as Extract<PlacedObject["source"], { kind: "shape" }>, color } })} />}
+                      {object.source.kind === "shape" && shapeEntry(object.source.shape)?.text && <LabeledField label="Sign text"><Textarea rows={2} className="min-h-16" maxLength={300} value={object.source.text ?? ""} onChange={(event) => patchObject(object.id, { source: { ...object.source as Extract<PlacedObject["source"], { kind: "shape" }>, text: event.target.value } })} /></LabeledField>}
+                      <LabeledField label="Label on hover"><Input value={object.label ?? ""} maxLength={300} onChange={(event) => patchObject(object.id, { label: event.target.value })} /></LabeledField>
+                      <div className="grid grid-cols-2 items-end gap-3">
+                        <LabeledField label="Motion"><Choice value={object.idle ?? "none"} onChange={(value) => patchObject(object.id, { idle: value as PlacedObject["idle"] })}
+                          items={[{ value: "none", label: "Still" }, { value: "spin", label: "Spin" }, { value: "bob", label: "Bob" }, { value: "float", label: "Float" }]} /></LabeledField>
+                        <CheckRow checked={Boolean(object.always)} onChange={(checked) => patchObject(object.id, { always: checked })}>Always shown</CheckRow>
+                      </div>
+                      {(() => {
+                        const source = object.source;
+                        const clips = source.kind === "model" ? library.find((model) => model.url === source.url)?.animations ?? [] : [];
+                        return clips.length > 1 && <LabeledField label="Animation"><Choice value={object.animation ?? ""} onChange={(value) => patchObject(object.id, { animation: value || undefined })}
+                          items={[{ value: "", label: "Default" }, ...clips.map((clip) => ({ value: clip, label: clip }))]} /></LabeledField>;
+                      })()}
+                      <Transform label="Position (m)" value={object.position} step={0.05} onChange={(position) => patchObject(object.id, { position })} />
+                      <Transform label="Turn (degrees)" value={object.rotation} step={5} onChange={(rotation) => patchObject(object.id, { rotation })} />
+                      <Transform label="Size" value={object.scale} step={0.1} onChange={(scale) => patchObject(object.id, { scale: scale.map((value) => Math.max(0.001, value)) as Vec3 })} />
+                      <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => { const spot = session.current?.resolveAnchor({ x: 0.5, y: 0.62 }); if (spot) patchObject(object.id, { position: spot.position }); }}><Crosshair aria-hidden="true" />Drop it where I am looking</Button>
+                    </div>
+                  </CollapsibleContent>
+                </article>
+              </Collapsible>;
+            })}
+            {!draft.objects.length && <p className={EMPTY}>Place shapes, library models or your own glTF models. Select one in the space to move, turn or resize it.</p>}
+          </TabsContent>
+
+          <TabsContent value="look" className={PANEL}>
+            <LookPanel draft={draft} stop={activeStop ?? null} splatSpace={splatSpace} ready={Boolean(canEdit)}
+              thumbnails={(ids) => session.current?.lookThumbnails(ids, 200) ?? {}}
+              onChange={(look, stopId) => {
+                if (stopId) patchStop(stopId, { look });
+                else setDraft((current) => ({ ...current, look }));
+              }} />
+          </TabsContent>
+
+          <TabsContent value="sky" className={PANEL}>
+            <SkyPanel draft={draft} stop={activeStop ?? null} ready={Boolean(canEdit)} upload={tour ? `${api}/skies` : null}
+              heading={() => session.current?.cameraView()?.rotation.azimuth ?? null}
+              support={() => session.current?.skySupport() ?? Promise.resolve({ panoramas: false, outlines: false })} onError={setError}
+              onChange={(sky, stopId) => {
+                if (stopId) patchStop(stopId, { sky });
+                else setDraft((current) => ({ ...current, sky }), true);
+              }} />
+          </TabsContent>
+
+          <TabsContent value="map" className={PANEL}>
+            <MapPanel place={draft.place} nodeId={state?.activeNodeId} ready={Boolean(canEdit)}
+              onChange={(place) => setDraft((current) => ({ ...current, place }), true)}
+              onShow={() => {
+                void session.current?.showEarth().then((shown) => { if (!shown) setError("The map could not load here. Check the coordinates, then try again."); });
+              }} />
+          </TabsContent>
+
+          <TabsContent value="effects" className={PANEL}>
+            <LabeledField label="Add an effect" className="mb-2">
+              <Choice value="" placeholder="Choose an effect" disabled={!canEdit} onChange={(value) => { if (value) addEffect(value); }}
+                items={effectEntries().filter((entry) => !entry.retired).map((entry) => ({ value: entry.type, disabled: entry.requires === "splats" && !splatSpace, label: `${entry.label}${entry.requires === "splats" && !splatSpace ? " (splat spaces)" : ""}` }))} />
+            </LabeledField>
+            {draft.effects.map((effect) => <EffectCard key={effect.id} effect={effect} objects={draft.objects} objectName={objectName}
+              onPreview={(source) => void session.current?.previewSound(source)} onPlay={() => session.current?.previewEffect(effect.id)}
+              onChange={(patch) => patchEffect(effect.id, patch)} onRemove={() => removeEffect(effect.id)}
+              onHere={() => { const spot = session.current?.resolveAnchor({ x: 0.5, y: 0.6 }); if (spot) patchEffect(effect.id, { target: { kind: "point", position: spot.position } }); }} />)}
+            {!draft.effects.length && <p className={EMPTY}>Effects added while a stop is open run at that stop. Effects added with no stops run all the time.</p>}
+          </TabsContent>
+        </Tabs>
       </div>
+
+      <footer className="sticky bottom-0 z-10 flex flex-none flex-col border-t bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="flex flex-col gap-2 text-sm [&:not(:empty)]:mb-3" aria-live="polite">
+          {message && <p role="status" className="leading-relaxed text-muted-foreground [overflow-wrap:anywhere] animate-in fade-in slide-in-from-bottom-1 duration-200">{message}</p>}
+          {error && <Alert variant="destructive" className="py-2.5 animate-in fade-in slide-in-from-bottom-1 duration-200"><CircleAlert aria-hidden="true" /><AlertDescription className="[overflow-wrap:anywhere]">{error}</AlertDescription></Alert>}
+        </div>
+        <div className="flex items-center gap-2">
+          {tour ? <ConfirmButton label="Delete" disabled={busy} title={`Delete ${meta.title || "this tour"}?`} description="Its link stops working. The space itself is not changed." action="Delete" onConfirm={() => void deleteTour()} />
+            : saved.experience && <ConfirmButton label="Remove tour" disabled={busy} title="Remove the authored tour?" description="Visitors will see the space as it was." action="Remove tour" onConfirm={() => void save(true)} />}
+          <Button type="button" size="lg" className="flex-1 max-sm:h-9" disabled={busy || !dirty} onClick={() => void save()}>{busy ? <><Spinner aria-hidden="true" /> Saving…</> : dirty ? "Save" : <><Check aria-hidden="true" /> Saved</>}</Button>
+        </div>
+      </footer>
     </aside>
   </div>;
+}
+
+// ---- Shared pieces of the panel ----
+
+/** Toolbar buttons floating over the space: quiet on the glass, solid when pressed. */
+const TOOL = "h-9 rounded-lg px-3 text-neutral-200 hover:bg-white/10 hover:text-white aria-pressed:bg-neutral-50 aria-pressed:text-neutral-950 aria-pressed:shadow-sm aria-pressed:hover:bg-neutral-200 aria-pressed:hover:text-neutral-950 focus-visible:ring-white/40";
+/** Small rounded toggles, such as the agent's starter prompts. */
+const CHIP = "h-7 gap-1.5 rounded-full border border-input bg-input/30 px-3 text-xs text-muted-foreground shadow-xs transition-[color,background-color,border-color,box-shadow,transform] duration-150 hover:border-ring hover:bg-input/60 hover:text-foreground active:scale-[0.97] aria-pressed:border-primary/70 aria-pressed:bg-primary/10 aria-pressed:text-foreground aria-pressed:hover:bg-primary/15";
+const HELP = "text-sm leading-relaxed text-muted-foreground";
+const NOTE = "text-xs leading-relaxed text-muted-foreground";
+const HEADING = "text-xs font-medium text-muted-foreground";
+const PANEL = "flex flex-col gap-2 px-4 pt-4 pb-6 animate-in fade-in duration-200 sm:px-5";
+/** A stop, object or effect: a row that opens into its settings. */
+const CARD = "group/card relative rounded-lg border bg-card/30 transition-[background-color,border-color,box-shadow] duration-200 hover:border-foreground/15 data-[state=open]:border-foreground/15 data-[state=open]:bg-card data-[state=open]:shadow-sm";
+const ROW_BUTTON = "flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg py-2 pl-3 text-left text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+const MEDIA = "flex size-6 flex-none items-center justify-center rounded-md bg-muted text-muted-foreground transition-colors duration-200 group-data-[state=open]/card:bg-primary group-data-[state=open]/card:text-primary-foreground";
+const CHEVRON = "size-4 flex-none text-muted-foreground transition-transform duration-200 group-data-[state=open]/card:rotate-180";
+const COLLAPSE = "overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down";
+const BODY = "flex flex-col gap-4 border-t px-3 pt-3.5 pb-4";
+const ADD = "group/add h-11 w-full border-dashed text-muted-foreground hover:text-foreground dark:hover:border-foreground/30";
+const DANGER = "text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15";
+const EMPTY = "rounded-lg border border-dashed px-4 py-6 text-center text-sm leading-relaxed text-balance text-muted-foreground";
+const GRID = "grid grid-cols-[repeat(auto-fill,minmax(7.25rem,1fr))] gap-1.5";
+const TILE = "h-auto min-h-10 min-w-0 justify-start gap-2 px-2 py-1.5 text-left text-xs font-normal whitespace-normal has-[>svg]:px-2";
+const FILE = "cursor-pointer font-normal text-muted-foreground file:mr-2 file:rounded-sm file:bg-secondary file:px-2.5 file:text-secondary-foreground";
+const RANGE = [
+  "h-5 w-full cursor-pointer appearance-none bg-transparent outline-none disabled:cursor-not-allowed disabled:opacity-50",
+  "[&::-webkit-slider-runnable-track]:h-1.5 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--color-primary)_var(--fill),var(--color-muted)_var(--fill))]",
+  "[&::-webkit-slider-thumb]:-mt-[5px] [&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-primary [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-sm [&::-webkit-slider-thumb]:transition-[box-shadow]",
+  "hover:[&::-webkit-slider-thumb]:ring-4 hover:[&::-webkit-slider-thumb]:ring-ring/50 focus-visible:[&::-webkit-slider-thumb]:ring-4 focus-visible:[&::-webkit-slider-thumb]:ring-ring/50",
+  "[&::-moz-range-track]:h-1.5 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-muted [&::-moz-range-progress]:h-1.5 [&::-moz-range-progress]:rounded-full [&::-moz-range-progress]:bg-primary",
+  "[&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-primary [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:shadow-sm"
+].join(" ");
+const COLOR = "h-8 w-12 flex-none cursor-pointer rounded-md border border-input bg-transparent p-1 shadow-xs outline-none dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 [&::-webkit-color-swatch]:rounded-[3px] [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-moz-color-swatch]:rounded-[3px] [&::-moz-color-swatch]:border-0";
+
+/** A label above its control, laid out like shadcn's Field; the label wraps the control, which names it. */
+function LabeledField({ label, aside, className, children }: { label: ReactNode; aside?: ReactNode; className?: string; children: ReactNode }) {
+  return <label className={cn("group/field flex min-w-0 flex-col gap-2 text-sm", className)}>
+    <span className="flex items-baseline justify-between gap-3 leading-snug font-medium group-has-[:disabled]/field:opacity-50">{label}{aside}</span>
+    {children}
+  </label>;
+}
+
+/** A titled group of settings. */
+function Group({ legend, children }: { legend: string; children: ReactNode }) {
+  return <fieldset className="flex min-w-0 flex-col gap-1.5">
+    <legend className="mb-1.5 text-sm font-medium">{legend}</legend>
+    {children}
+  </fieldset>;
+}
+
+/** A checkbox beside its label. */
+function CheckRow({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
+  return <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-sm select-none has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50">
+    <Checkbox checked={checked} disabled={disabled} onCheckedChange={(value) => onChange(value === true)} />
+    <span>{children}</span>
+  </label>;
+}
+
+/** A color well beside its label. */
+function ColorField({ label, value, onChange }: { label: ReactNode; value: string; onChange: (value: string) => void }) {
+  return <label className="flex items-center justify-between gap-3 text-sm font-medium">{label}<input type="color" className={COLOR} value={value} onChange={(event) => onChange(event.target.value)} /></label>;
+}
+
+/** A native range input drawn as shadcn's slider, its track filled up to the value. */
+function Range({ value, min, max, className, style, ...props }: Omit<ComponentProps<"input">, "type" | "value" | "min" | "max"> & { value: number; min: number; max: number }) {
+  const fill = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0;
+  return <input type="range" value={value} min={min} max={max} className={cn(RANGE, className)} style={{ ...style, "--fill": `${fill}%` } as CSSProperties} {...props} />;
+}
+
+/** One choice of a few, as a segmented control (radio buttons, like the tabs in shadcn's dark theme). */
+function Segmented({ label, options }: { label: string; options: { label: ReactNode; checked: boolean; disabled?: boolean; onSelect: () => void }[] }) {
+  return <div role="radiogroup" aria-label={label} className="grid h-9 auto-cols-fr grid-flow-col rounded-lg bg-muted p-[3px] text-muted-foreground">
+    {options.map((option, index) => <button key={index} type="button" role="radio" aria-checked={option.checked} disabled={option.disabled} onClick={option.onSelect}
+      className="inline-flex min-w-0 items-center justify-center gap-1.5 rounded-md border border-transparent px-2 text-sm font-medium whitespace-nowrap transition-all duration-200 outline-none hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-checked:border-input aria-checked:bg-input/30 aria-checked:text-foreground aria-checked:shadow-sm [&_svg]:size-4 [&_svg]:shrink-0 max-[420px]:[&_svg]:hidden">
+      {option.label}
+    </button>)}
+  </div>;
+}
+
+/** A pressable chip that shows a check while on. */
+function ChipToggle({ className, children, ...props }: ComponentProps<typeof Toggle>) {
+  return <Toggle variant="outline" size="sm" className={cn("group/chip h-7 max-w-full min-w-0 gap-1 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground active:scale-[0.97] data-[state=on]:border-primary/60 data-[state=on]:bg-primary/10 data-[state=on]:text-foreground data-[state=on]:hover:bg-primary/15", className)} {...props}>
+    <Check aria-hidden="true" className="hidden size-3 group-data-[state=on]/chip:block group-data-[state=on]/chip:animate-in group-data-[state=on]/chip:zoom-in-50" />
+    <span className="truncate">{children}</span>
+  </Toggle>;
+}
+
+/** An icon-only button, named for assistive technology and shown in a tooltip. */
+function IconButton({ label, className, children, ...props }: ComponentProps<typeof Button> & { label: string }) {
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label={label} className={cn("text-muted-foreground hover:text-foreground", className)} {...props}>{children}</Button>
+    </TooltipTrigger>
+    <TooltipContent>{label}</TooltipContent>
+  </Tooltip>;
+}
+
+/** A gizmo mode in the floating toolbar; on phones only its icon shows, and a tooltip names it. */
+function ToolButton({ label, pressed, onClick, children }: { label: string; pressed: boolean; onClick: () => void; children: ReactNode }) {
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <Button type="button" variant={null} size="sm" className={cn(TOOL, "animate-in fade-in zoom-in-95")} aria-pressed={pressed} onClick={onClick}>{children}<span className="max-sm:sr-only">{label}</span></Button>
+    </TooltipTrigger>
+    <TooltipContent side="bottom" className="sm:hidden">{label}</TooltipContent>
+  </Tooltip>;
+}
+
+/** The keys that send the prompt, for this platform. */
+function ShortcutHint() {
+  const [mod, setMod] = useState("⌘");
+  useEffect(() => { if (!/Mac|iPhone|iPad|iPod/.test(navigator.platform)) setMod("Ctrl"); }, []);
+  return <KbdGroup aria-hidden="true" className="max-sm:hidden"><Kbd>{mod}</Kbd><Kbd>↵</Kbd></KbdGroup>;
+}
+
+/** A destructive action behind a confirmation. */
+function ConfirmButton({ label, title, description, action, disabled, onConfirm }: { label: string; title: string; description: string; action: string; disabled?: boolean; onConfirm: () => void }) {
+  return <AlertDialog>
+    <AlertDialogTrigger asChild>
+      <Button type="button" variant="ghost" size="lg" className="text-muted-foreground hover:text-destructive max-sm:h-9 dark:hover:bg-destructive/10" disabled={disabled}>{label}</Button>
+    </AlertDialogTrigger>
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription>{description}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Cancel</AlertDialogCancel>
+        <AlertDialogAction variant="destructive" onClick={onConfirm}>{action}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
+}
+
+/** Radix's select can't hold an empty value, so an empty choice travels under this name. */
+const EMPTY_CHOICE = "__none__";
+type ChoiceItem = { value: string; label: string; disabled?: boolean; title?: string };
+
+/** shadcn's select for a list of string values, where "" can be one of them. */
+function Choice({ value, onChange, items, groups, placeholder, disabled }: {
+  value: string; onChange: (value: string) => void; items?: ChoiceItem[]; groups?: { label: string; items: ChoiceItem[] }[]; placeholder?: string; disabled?: boolean;
+}) {
+  const all = [...(items ?? []), ...(groups ?? []).flatMap((group) => group.items)];
+  const shown = value === "" ? (all.some((item) => item.value === "") ? EMPTY_CHOICE : "") : value;
+  const option = (item: ChoiceItem) => <SelectItem key={item.value || EMPTY_CHOICE} value={item.value || EMPTY_CHOICE} disabled={item.disabled} title={item.title}>{item.label}</SelectItem>;
+  return <Select value={shown} disabled={disabled} onValueChange={(next) => onChange(next === EMPTY_CHOICE ? "" : next)}>
+    <SelectTrigger className="w-full min-w-0"><SelectValue placeholder={placeholder} /></SelectTrigger>
+    <SelectContent>
+      {items?.map(option)}
+      {groups?.map((group, index) => group.label
+        ? <SelectGroup key={group.label}><SelectLabel>{group.label}</SelectLabel>{group.items.map(option)}</SelectGroup>
+        : <SelectGroup key={`group-${index}`}>{index > 0 && <SelectSeparator />}{group.items.map(option)}</SelectGroup>)}
+    </SelectContent>
+  </Select>;
 }
 
 /** "30.3216, 35.4520" as copied from Google Maps, or two numbers in any common form. */
@@ -839,28 +1115,47 @@ function MapPanel({ place, nodeId, ready, onChange, onShow }: {
 }) {
   const [coordinates, setCoordinates] = useState(place ? `${place.lat}, ${place.lon}` : "");
   const parsed = parseCoordinates(coordinates);
-  return <div role="tabpanel" className="builder-list">
-    <p className="editor-help">Put this space on Google&apos;s 3D map, and any stop can fly up to show the site from above, then dive back down into the next one.</p>
-    <label>Coordinates of where you are standing<input value={coordinates} inputMode="decimal" placeholder="30.3216, 35.4520" onChange={(event) => setCoordinates(event.target.value)} /></label>
-    <p className="editor-help">In Google Maps, right-click the same spot and click the numbers at the top of the menu to copy them.</p>
-    <button type="button" disabled={!parsed || !ready} onClick={() => parsed && onChange({ heading: 0, ...place, lat: parsed.lat, lon: parsed.lon, ...(nodeId ? { nodeId } : {}) })}>
-      <Globe size={16} aria-hidden="true" /> {place ? "Move it to these coordinates" : "Put it on the map here"}</button>
-    {place && <>
-      <div className="builder-row">
-        <button type="button" disabled={!ready} onClick={onShow}><Eye size={16} aria-hidden="true" /> See it from above</button>
-      </div>
-      <label>Turn the map, {place.heading}°<input type="range" min={0} max={359.5} step={0.5} value={place.heading} onChange={(event) => onChange({ ...place, heading: Number(event.target.value) })} /></label>
-      <label>Exact turn in degrees<input type="number" min={0} max={359.99} step={0.1} value={place.heading} onChange={(event) => onChange({ ...place, heading: Number(event.target.value) || 0 })} /></label>
-      <p className="editor-help">Seen from above, turn the map until the dots for the panoramas follow the paths and walls under them.</p>
-      <label>Raise or lower the map, in meters<input type="number" step={0.5} value={place.elevation ?? 0} onChange={(event) => onChange({ ...place, elevation: Number(event.target.value) || 0 })} /></label>
-      <button type="button" className="builder-danger" onClick={() => onChange(undefined)}><Trash2 size={16} aria-hidden="true" /> Take it off the map</button>
-    </>}
+  return <div className="flex flex-col gap-4">
+    <p className={HELP}>Put this space on Google&apos;s 3D map, and any stop can fly up to show the site from above, then dive back down into the next one.</p>
+    <LabeledField label="Coordinates of where you are standing"><Input value={coordinates} inputMode="decimal" placeholder="30.3216, 35.4520" className="tabular-nums" onChange={(event) => setCoordinates(event.target.value)} /></LabeledField>
+    <p className={NOTE}>In Google Maps, right-click the same spot and click the numbers at the top of the menu to copy them.</p>
+    <Button type="button" variant="secondary" className="self-start" disabled={!parsed || !ready} onClick={() => parsed && onChange({ heading: 0, ...place, lat: parsed.lat, lon: parsed.lon, ...(nodeId ? { nodeId } : {}) })}>
+      <Globe aria-hidden="true" /> {place ? "Move it to these coordinates" : "Put it on the map here"}</Button>
+    {place && <div className="flex flex-col gap-4 border-t pt-4 animate-in fade-in slide-in-from-top-1 duration-200">
+      <Button type="button" variant="outline" className="self-start" disabled={!ready} onClick={onShow}><Eye aria-hidden="true" /> See it from above</Button>
+      <LabeledField label={`Turn the map, ${place.heading}°`}><Range min={0} max={359.5} step={0.5} value={place.heading} onChange={(event) => onChange({ ...place, heading: Number(event.target.value) })} /></LabeledField>
+      <LabeledField label="Exact turn in degrees"><Input type="number" min={0} max={359.99} step={0.1} value={place.heading} onChange={(event) => onChange({ ...place, heading: Number(event.target.value) || 0 })} /></LabeledField>
+      <p className={NOTE}>Seen from above, turn the map until the dots for the panoramas follow the paths and walls under them.</p>
+      <LabeledField label="Raise or lower the map, in meters"><Input type="number" step={0.5} value={place.elevation ?? 0} onChange={(event) => onChange({ ...place, elevation: Number(event.target.value) || 0 })} /></LabeledField>
+      <Button type="button" variant="ghost" className={cn(DANGER, "self-start")} onClick={() => onChange(undefined)}><Trash2 aria-hidden="true" /> Take it off the map</Button>
+    </div>}
   </div>;
 }
 
 const TRANSITION_LABELS: Record<LookTransition, string> = {
   cut: "Cut", fade: "Fade", dissolve: "Dissolve", wipe: "Wipe", iris: "Iris", sweep: "Sweep through the space", glitch: "Glitch"
 };
+
+/** A picture to choose: a look or a sky, with its name under it. */
+function LookTile({ pressed, disabled, title, wide, image, label, onClick }: {
+  pressed: boolean; disabled?: boolean; title?: string; wide?: boolean; image: ReactNode; label: ReactNode; onClick: () => void;
+}) {
+  return <button type="button" aria-pressed={pressed} disabled={disabled} title={title} onClick={onClick}
+    className="group/tile flex min-w-0 flex-col gap-1.5 rounded-md text-left text-xs text-muted-foreground transition-colors duration-150 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-40 aria-pressed:text-foreground">
+    <span className={cn("relative block overflow-hidden rounded-md bg-muted ring-1 ring-border transition-[box-shadow] duration-200 group-hover/tile:ring-foreground/30 group-aria-pressed/tile:ring-2 group-aria-pressed/tile:ring-primary", wide ? "aspect-[10/3]" : "aspect-[16/10]")}>
+      {image}
+      {pressed && <span aria-hidden="true" className="absolute top-1 right-1 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm animate-pop"><Check className="size-3" /></span>}
+    </span>
+    <span className="line-clamp-2 leading-snug">{label}</span>
+  </button>;
+}
+
+/** The words on a tile that stands for no picture of its own. */
+function TileText({ children }: { children: ReactNode }) {
+  return <span className="flex size-full items-center justify-center p-1.5 text-center text-[11px] leading-tight text-muted-foreground">{children}</span>;
+}
+
+const TILE_IMAGE = "block size-full object-cover transition-transform duration-300 group-hover/tile:scale-105";
 
 /**
  * The look of the whole frame, for the tour or for the stop in view: previews of
@@ -893,37 +1188,34 @@ function LookPanel({ draft, stop, splatSpace, ready, thumbnails, onChange }: {
   };
   const patch = (next: Partial<StopLook>) => { if (current) onChange({ ...current, ...next }, forStop ? stop.id : null); };
 
-  return <div role="tabpanel" className="builder-list builder-look">
-    <div className="builder-kind" role="radiogroup" aria-label="Look for">
-      <button type="button" role="radio" aria-checked={scope === "tour"} onClick={() => setScope("tour")}>Whole tour</button>
-      <button type="button" role="radio" aria-checked={scope === "stop"} disabled={!stop} onClick={() => setScope("stop")}>{stop ? `This stop` : "No stop open"}</button>
-    </div>
-    <p className="editor-help">{forStop ? `"${stop.title || "This stop"}" changes to its look as visitors arrive.` : "Every stop without its own look, and free exploration, use this."}</p>
-    <div className="builder-looks">
-      {forStop && <button type="button" className="builder-look" aria-pressed={selected === "inherit"} onClick={() => choose("inherit")}>
-        <span className="builder-look-image builder-look-same">Same as the tour</span><span>{draft.look ? lookEntry(draft.look.look)?.label ?? "Color" : "Color"}</span>
-      </button>}
+  return <div className="flex flex-col gap-4">
+    <Segmented label="Look for" options={[
+      { label: "Whole tour", checked: scope === "tour", onSelect: () => setScope("tour") },
+      { label: stop ? `This stop` : "No stop open", checked: scope === "stop", disabled: !stop, onSelect: () => setScope("stop") }
+    ]} />
+    <p className={HELP}>{forStop ? `"${stop.title || "This stop"}" changes to its look as visitors arrive.` : "Every stop without its own look, and free exploration, use this."}</p>
+    <div className="grid grid-cols-3 gap-x-2 gap-y-3">
+      {forStop && <LookTile pressed={selected === "inherit"} onClick={() => choose("inherit")}
+        image={<TileText>Same as the tour</TileText>} label={draft.look ? lookEntry(draft.look.look)?.label ?? "Color" : "Color"} />}
       {[{ id: "color", label: "Color", requires: undefined }, ...looks].map((look) => {
         const disabled = look.requires === "splats" && !splatSpace;
-        return <button key={look.id} type="button" className="builder-look" aria-pressed={selected === look.id} disabled={disabled} title={"description" in look ? look.description : "The capture as it is."} onClick={() => choose(look.id)}>
-          <span className="builder-look-image">{previews[look.id] ? <img src={previews[look.id]} alt="" /> : null}</span>
-          <span>{look.label}</span>
-        </button>;
+        return <LookTile key={look.id} pressed={selected === look.id} disabled={disabled} title={"description" in look ? look.description : "The capture as it is."} onClick={() => choose(look.id)}
+          image={previews[look.id] ? <img src={previews[look.id]} alt="" className={TILE_IMAGE} /> : null} label={look.label} />;
       })}
     </div>
-    <button type="button" className="builder-quiet" disabled={!ready} onClick={refresh}>Refresh previews from this view</button>
-    {current && selected !== "inherit" && <>
-      <div className="builder-row">
-        <label>Transition<select value={current.transition ?? "fade"} onChange={(event) => patch({ transition: event.target.value as LookTransition })}>
-          {LOOK_TRANSITIONS.map((value) => <option key={value} value={value}>{TRANSITION_LABELS[value]}</option>)}
-        </select></label>
-        <label>Seconds<input type="number" min={0} max={8} step={0.1} value={current.duration ?? ""} placeholder="Auto"
-          onChange={(event) => patch({ duration: event.target.value === "" ? undefined : Math.max(0, Math.min(8, Number(event.target.value))) })} /></label>
+    <Button type="button" variant="ghost" size="sm" className="group/refresh self-start text-muted-foreground hover:text-foreground" disabled={!ready} onClick={refresh}>
+      <RefreshCw aria-hidden="true" className="transition-transform duration-500 group-hover/refresh:rotate-180" />Refresh previews from this view</Button>
+    {current && selected !== "inherit" && <div className="flex flex-col gap-4 border-t pt-4 animate-in fade-in slide-in-from-top-1 duration-200">
+      <div className="grid grid-cols-2 items-end gap-3">
+        <LabeledField label="Transition"><Choice value={current.transition ?? "fade"} onChange={(value) => patch({ transition: value as LookTransition })}
+          items={LOOK_TRANSITIONS.map((value) => ({ value, label: TRANSITION_LABELS[value] }))} /></LabeledField>
+        <LabeledField label="Seconds"><Input type="number" min={0} max={8} step={0.1} value={current.duration ?? ""} placeholder="Auto"
+          onChange={(event) => patch({ duration: event.target.value === "" ? undefined : Math.max(0, Math.min(8, Number(event.target.value))) })} /></LabeledField>
       </div>
-      {entry && <p className="editor-help">{entry.description}</p>}
+      {entry && <p className={HELP}>{entry.description}</p>}
       {entry?.params.map((param) => <Param key={param.key} spec={param} value={current.params?.[param.key]} onPreview={() => {}}
         onChange={(value) => patch({ params: { ...resolveParams(entry, current.params), [param.key]: value } })} />)}
-    </>}
+    </div>}
   </div>;
 }
 
@@ -936,9 +1228,9 @@ const SKY_GROUPS: { label: string; kinds: SkyKind[] }[] = [
 
 /** A small picture of a sky: its thumbnail, or its drawn colors. */
 function SkySwatch({ sky }: { sky: SkyMeta }) {
-  if (sky.thumb) return <img src={sky.thumb} alt="" loading="lazy" />;
+  if (sky.thumb) return <img src={sky.thumb} alt="" loading="lazy" className={TILE_IMAGE} />;
   const gradient = sky.gradient;
-  return <span className="builder-sky-drawn" style={gradient ? { background: `linear-gradient(${gradient.zenith}, ${gradient.horizon} 72%, ${gradient.ground})` } : undefined} />;
+  return <span className="block size-full transition-transform duration-300 group-hover/tile:scale-105" style={gradient ? { background: `linear-gradient(${gradient.zenith}, ${gradient.horizon} 72%, ${gradient.ground})` } : undefined} />;
 }
 
 /**
@@ -972,74 +1264,75 @@ function SkyPanel({ draft, stop, ready, upload, heading, support, onChange, onEr
   const inherited = draft.sky ? (draft.sky.sky === "custom" ? "Your own sky" : skyEntry(draft.sky.sky)?.label ?? "The capture's own") : "The capture's own";
   const validUrl = /^https:\/\/\S+$/i.test(url.trim());
 
-  return <div role="tabpanel" className="builder-list builder-look builder-sky">
-    <div className="builder-kind" role="radiogroup" aria-label="Sky for">
-      <button type="button" role="radio" aria-checked={scope === "tour"} onClick={() => setScope("tour")}>Whole tour</button>
-      <button type="button" role="radio" aria-checked={scope === "stop"} disabled={!stop} onClick={() => setScope("stop")}>{stop ? "This stop" : "No stop open"}</button>
-    </div>
-    <p className="editor-help">{forStop ? `"${stop.title || "This stop"}" fades to its sky as visitors arrive.` : "Every stop without its own sky, and free exploration, use this. The space takes on the sky's light, so a night sky darkens it and a sunset warms it."}</p>
-    {supported?.panoramas && !supported.outlines && <p className="editor-help builder-note">This space's 360 photos have no sky outline yet, so a new sky changes their light but cannot show through them. It shows behind 3D models and splats.</p>}
-    <div className="builder-looks builder-skies">
-      {forStop && <button type="button" className="builder-look" aria-pressed={selected === "inherit"} onClick={() => choose("inherit")}>
-        <span className="builder-look-image builder-sky-image builder-look-same">Same as the tour</span><span>{inherited}</span>
-      </button>}
-      <button type="button" className="builder-look" aria-pressed={selected === "none"} title="The sky as it was captured." onClick={() => choose("none")}>
-        <span className="builder-look-image builder-sky-image builder-look-same">As captured</span><span>The capture's own</span>
-      </button>
+  return <div className="flex flex-col gap-4">
+    <Segmented label="Sky for" options={[
+      { label: "Whole tour", checked: scope === "tour", onSelect: () => setScope("tour") },
+      { label: stop ? "This stop" : "No stop open", checked: scope === "stop", disabled: !stop, onSelect: () => setScope("stop") }
+    ]} />
+    <p className={HELP}>{forStop ? `"${stop.title || "This stop"}" fades to its sky as visitors arrive.` : "Every stop without its own sky, and free exploration, use this. The space takes on the sky's light, so a night sky darkens it and a sunset warms it."}</p>
+    {supported?.panoramas && !supported.outlines && <p className="flex gap-2 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2.5 text-xs leading-relaxed text-amber-100 animate-in fade-in">
+      <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 flex-none text-amber-300" /><span>This space&apos;s 360 photos have no sky outline yet, so a new sky changes their light but cannot show through them. It shows behind 3D models and splats.</span></p>}
+    <div className="grid grid-cols-2 gap-x-2 gap-y-3">
+      {forStop && <LookTile wide pressed={selected === "inherit"} onClick={() => choose("inherit")} image={<TileText>Same as the tour</TileText>} label={inherited} />}
+      <LookTile wide pressed={selected === "none"} title="The sky as it was captured." onClick={() => choose("none")} image={<TileText>As captured</TileText>} label="The capture's own" />
     </div>
     {SKY_GROUPS.map((group) => {
       const items = skies.filter((sky) => group.kinds.includes(sky.kind));
       if (!items.length) return null;
-      return <div key={group.label}>
-        <p className="builder-picker-heading">{group.label}</p>
-        <div className="builder-looks builder-skies">{items.map((sky) => <button key={sky.id} type="button" className="builder-look" aria-pressed={selected === sky.id}
-          title={[sky.description, sky.place].filter(Boolean).join(" ")} onClick={() => choose(sky.id)}>
-          <span className="builder-look-image builder-sky-image"><SkySwatch sky={sky} /></span><span>{sky.label}</span>
-        </button>)}</div>
+      return <div key={group.label} className="flex flex-col gap-2">
+        <p className={HEADING}>{group.label}</p>
+        <div className="grid grid-cols-2 gap-x-2 gap-y-3">{items.map((sky) => <LookTile key={sky.id} wide pressed={selected === sky.id}
+          title={[sky.description, sky.place].filter(Boolean).join(" ")} onClick={() => choose(sky.id)} image={<SkySwatch sky={sky} />} label={sky.label} />)}</div>
       </div>;
     })}
-    <p className="builder-picker-heading">Your own sky</p>
-    {upload && <label className="builder-upload">Upload a 360 sky image (twice as wide as tall, up to 20 MB)
-      <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || !ready} onChange={async (event) => {
-        const file = event.target.files?.[0];
-        event.target.value = "";
-        if (!file) return;
-        setBusy(true); onError("");
-        try {
-          const response = await fetch(upload, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
-          const result = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(result.error || "Unable to upload that sky.");
-          choose("custom", result.url);
-        } catch (failure) { onError((failure as Error).message); }
-        finally { setBusy(false); }
-      }} />
-      {busy && <span className="editor-help">Uploading</span>}
-    </label>}
-    <form className="builder-url" onSubmit={(event) => { event.preventDefault(); if (validUrl) { choose("custom", url.trim()); setUrl(""); } }}>
-      <label htmlFor="sky-url">Or the address of a 360 image</label>
-      <div className="builder-row"><input id="sky-url" type="url" placeholder="https://example.com/sky.jpg" value={url} onChange={(event) => setUrl(event.target.value)} /><button type="submit" disabled={!validUrl}>Use</button></div>
-    </form>
-    {current && current.sky !== "none" && <>
-      {entry && <p className="editor-help">{entry.description}{entry.place ? ` ${entry.place}.` : ""}{entry.credit ? ` From ${entry.credit}.` : ""}</p>}
-      {current.sky === "custom" && <p className="editor-help">Your own sky.</p>}
-      {entry?.sun && <button type="button" className="builder-quiet" onClick={() => { const facing = heading(); if (facing !== null) patch({ turn: skyTurnToward(entry, facing) }); }}>
-        Put its {entry.kind === "night" ? "moon" : "sun"} where I am looking</button>}
-      <label>Turn the sky<input type="range" min={SKY_RANGES.turn.min} max={SKY_RANGES.turn.max} step={1} value={current.turn ?? 0} onChange={(event) => patch({ turn: Number(event.target.value) })} /></label>
-      <label>Sky brightness<input type="range" min={SKY_RANGES.brightness.min} max={SKY_RANGES.brightness.max} step={0.05} value={current.brightness ?? 1} onChange={(event) => patch({ brightness: Number(event.target.value) })} /></label>
-      <label>Light on the space<input type="range" min={0} max={1} step={0.05} value={current.light ?? 1} onChange={(event) => patch({ light: Number(event.target.value) })} /></label>
-      <label>Seconds to fade in<input type="number" min={0} max={10} step={0.5} value={current.duration ?? SKY_RANGES.duration.default} onChange={(event) => patch({ duration: Math.max(0, Math.min(10, Number(event.target.value) || 0)) })} /></label>
-    </>}
+    <div className="flex flex-col gap-3 border-t pt-4">
+      <p className={HEADING}>Your own sky</p>
+      {upload && <LabeledField label="Upload a 360 sky image (twice as wide as tall, up to 20 MB)">
+        <Input type="file" className={FILE} accept="image/jpeg,image/png,image/webp" disabled={busy || !ready} onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          setBusy(true); onError("");
+          try {
+            const response = await fetch(upload, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || "Unable to upload that sky.");
+            choose("custom", result.url);
+          } catch (failure) { onError((failure as Error).message); }
+          finally { setBusy(false); }
+        }} />
+        {busy && <span className={cn(NOTE, "inline-flex items-center gap-1.5 font-normal")}><Spinner aria-hidden="true" className="size-3" />Uploading</span>}
+      </LabeledField>}
+      <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (validUrl) { choose("custom", url.trim()); setUrl(""); } }}>
+        <label htmlFor="sky-url" className="text-sm font-medium">Or the address of a 360 image</label>
+        <div className="flex gap-2"><Input id="sky-url" type="url" placeholder="https://example.com/sky.jpg" value={url} onChange={(event) => setUrl(event.target.value)} /><Button type="submit" variant="secondary" disabled={!validUrl}>Use</Button></div>
+      </form>
+    </div>
+    {current && current.sky !== "none" && <div className="flex flex-col gap-4 border-t pt-4 animate-in fade-in slide-in-from-top-1 duration-200">
+      {entry && <p className={HELP}>{entry.description}{entry.place ? ` ${entry.place}.` : ""}{entry.credit ? ` From ${entry.credit}.` : ""}</p>}
+      {current.sky === "custom" && <p className={HELP}>Your own sky.</p>}
+      {entry?.sun && <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => { const facing = heading(); if (facing !== null) patch({ turn: skyTurnToward(entry, facing) }); }}>
+        {entry.kind === "night" ? <Moon aria-hidden="true" /> : <Sun aria-hidden="true" />}
+        Put its {entry.kind === "night" ? "moon" : "sun"} where I am looking</Button>}
+      <LabeledField label="Turn the sky"><Range min={SKY_RANGES.turn.min} max={SKY_RANGES.turn.max} step={1} value={current.turn ?? 0} onChange={(event) => patch({ turn: Number(event.target.value) })} /></LabeledField>
+      <LabeledField label="Sky brightness"><Range min={SKY_RANGES.brightness.min} max={SKY_RANGES.brightness.max} step={0.05} value={current.brightness ?? 1} onChange={(event) => patch({ brightness: Number(event.target.value) })} /></LabeledField>
+      <LabeledField label="Light on the space"><Range min={0} max={1} step={0.05} value={current.light ?? 1} onChange={(event) => patch({ light: Number(event.target.value) })} /></LabeledField>
+      <LabeledField label="Seconds to fade in"><Input type="number" min={0} max={10} step={0.5} value={current.duration ?? SKY_RANGES.duration.default} onChange={(event) => patch({ duration: Math.max(0, Math.min(10, Number(event.target.value) || 0)) })} /></LabeledField>
+    </div>}
   </div>;
 }
 
 function Transform({ label, value, step, onChange }: { label: string; value: Vec3; step: number; onChange: (value: Vec3) => void }) {
-  return <fieldset className="builder-transform"><legend>{label}</legend>
-    {(["x", "y", "z"] as const).map((axis, index) => <label key={axis}><span>{axis}</span>
-      <input type="number" step={step} value={Number(value[index].toFixed(3))} onChange={(event) => {
-        const number = Number(event.target.value);
-        if (!Number.isFinite(number)) return;
-        const next = [...value] as Vec3; next[index] = number; onChange(next);
-      }} /></label>)}
+  return <fieldset className="flex min-w-0 flex-col">
+    <legend className="mb-2 text-sm font-medium">{label}</legend>
+    <div className="grid grid-cols-3 gap-1.5">
+      {(["x", "y", "z"] as const).map((axis, index) => <label key={axis} className="flex h-8 min-w-0 items-center rounded-md border border-input shadow-xs transition-[color,box-shadow] dark:bg-input/30 has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-[3px] has-[input:focus-visible]:ring-ring/50"><span className="pl-2.5 font-mono text-xs text-muted-foreground">{axis}</span>
+        <input type="number" className="h-full w-full min-w-0 bg-transparent px-2 text-sm tabular-nums outline-none" step={step} value={Number(value[index].toFixed(3))} onChange={(event) => {
+          const number = Number(event.target.value);
+          if (!Number.isFinite(number)) return;
+          const next = [...value] as Vec3; next[index] = number; onChange(next);
+        }} /></label>)}
+    </div>
   </fieldset>;
 }
 
@@ -1051,38 +1344,41 @@ function LibraryPicker({ library, onAdd }: { library: LibraryModel[]; onAdd: (mo
   const words = (query.toLowerCase().match(/[a-z0-9]+/g) ?? []).map(stem);
   const matches = words.length ? library.filter((model) => matchModel(model, words, true).all) : library;
   const categories = [...new Set(matches.map((model) => model.category))];
-  return <div className="builder-library">
-    <label className="builder-picker-heading" htmlFor="library-search">Library</label>
-    <input id="library-search" type="search" placeholder="Search pyramids, coins, dogs, statues" value={query} onChange={(event) => setQuery(event.target.value)} />
+  return <div className="flex flex-col gap-3">
+    <label className={HEADING} htmlFor="library-search">Library</label>
+    <div className="relative">
+      <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input id="library-search" type="search" className="pl-8" placeholder="Search pyramids, coins, dogs, statues" value={query} onChange={(event) => setQuery(event.target.value)} />
+    </div>
     {categories.map((category) => {
       const models = matches.filter((model) => model.category === category);
       // Large libraries show a few of each category until searched or opened.
       const shown = words.length || open.includes(category) ? models : models.slice(0, 8);
-      return <div key={category}>
-        <p className="builder-picker-heading">{category}</p>
-        <div className="builder-grid">{shown.map((model) => <button type="button" key={model.id} title={`${model.name}, about ${model.height < 1 ? `${Math.round(model.height * 100)} cm` : `${model.height.toFixed(1)} m`} tall${model.credit ? `, by ${model.credit}` : ""}`} onClick={() => onAdd(model)}>
-          {model.thumbnail ? <img src={model.thumbnail} alt="" width={36} height={36} loading="lazy" /> : <span className="builder-swatch" />}{model.name}</button>)}
-          {shown.length < models.length && <button type="button" className="builder-quiet" onClick={() => setOpen([...open, category])}>All {models.length}</button>}</div>
+      return <div key={category} className="flex flex-col gap-2">
+        <p className={HEADING}>{category}</p>
+        <div className={GRID}>{shown.map((model) => <Button type="button" variant="outline" size="sm" className={TILE} key={model.id} title={`${model.name}, about ${model.height < 1 ? `${Math.round(model.height * 100)} cm` : `${model.height.toFixed(1)} m`} tall${model.credit ? `, by ${model.credit}` : ""}`} onClick={() => onAdd(model)}>
+          {model.thumbnail ? <img src={model.thumbnail} alt="" width={36} height={36} loading="lazy" className="size-9 flex-none rounded-sm bg-muted object-contain" /> : <span className="size-9 flex-none rounded-sm bg-muted" />}<span className="line-clamp-2">{model.name}</span></Button>)}
+          {shown.length < models.length && <Button type="button" variant="ghost" size="sm" className="h-auto min-h-10 text-muted-foreground hover:text-foreground" onClick={() => setOpen([...open, category])}>All {models.length}</Button>}</div>
       </div>;
     })}
-    {!matches.length && <p className="editor-help">No models match. Try another word, use a shape, or upload your own model below.</p>}
+    {!matches.length && <p className={EMPTY}>No models match. Try another word, use a shape, or upload your own model below.</p>}
   </div>;
 }
 
 function ModelUrl({ onAdd }: { onAdd: (url: string) => void }) {
   const [url, setUrl] = useState("");
   const valid = /^https:\/\/\S+\.(glb|gltf)(\?\S*)?$/i.test(url.trim());
-  return <form className="builder-url" onSubmit={(event) => { event.preventDefault(); if (valid) { onAdd(url.trim()); setUrl(""); } }}>
-    <label htmlFor="model-url">Your own model (a glTF or GLB address)</label>
-    <div className="builder-row"><input id="model-url" type="url" placeholder="https://example.com/statue.glb" value={url} onChange={(event) => setUrl(event.target.value)} /><button type="submit" disabled={!valid}>Add</button></div>
+  return <form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); if (valid) { onAdd(url.trim()); setUrl(""); } }}>
+    <label htmlFor="model-url" className="text-sm font-medium">Your own model (a glTF or GLB address)</label>
+    <div className="flex gap-2"><Input id="model-url" type="url" placeholder="https://example.com/statue.glb" value={url} onChange={(event) => setUrl(event.target.value)} /><Button type="submit" variant="secondary" disabled={!valid}>Add</Button></div>
   </form>;
 }
 
 /** A .glb from this computer (for example exported from Blender), kept with the tour. */
 function ModelUpload({ api, onAdd, onError }: { api: string; onAdd: (url: string, name: string) => void; onError: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
-  return <label className="builder-upload">Upload a model (.glb, up to 25 MB)
-    <input type="file" accept=".glb,model/gltf-binary" disabled={busy} onChange={async (event) => {
+  return <LabeledField label="Upload a model (.glb, up to 25 MB)">
+    <Input type="file" className={FILE} accept=".glb,model/gltf-binary" disabled={busy} onChange={async (event) => {
       const file = event.target.files?.[0];
       event.target.value = "";
       if (!file) return;
@@ -1095,8 +1391,8 @@ function ModelUpload({ api, onAdd, onError }: { api: string; onAdd: (url: string
       } catch (failure) { onError((failure as Error).message); }
       finally { setBusy(false); }
     }} />
-    {busy && <span className="editor-help">Uploading</span>}
-  </label>;
+    {busy && <span className={cn(NOTE, "inline-flex items-center gap-1.5 font-normal")}><Spinner aria-hidden="true" className="size-3" />Uploading</span>}
+  </LabeledField>;
 }
 
 function EffectCard({ effect, objects, objectName, onChange, onRemove, onHere, onPreview, onPlay }: {
@@ -1107,28 +1403,33 @@ function EffectCard({ effect, objects, objectName, onChange, onRemove, onHere, o
   const [open, setOpen] = useState(false);
   if (!entry) return null;
   const targetValue = effect.target.kind === "object" ? `object:${effect.target.id}` : effect.target.kind;
-  return <article className={`builder-card${open ? " open" : ""}`}>
-    <header><button type="button" className="builder-card-title" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-      {effect.name || entry.label}<span className="builder-card-meta">{effect.target.kind === "object" ? objectName(effect.target.id) : effect.target.kind === "point" ? "at a spot" : "whole space"}</span></button>
-      <span className="builder-card-actions"><button type="button" aria-label={`Remove ${entry.label}`} onClick={onRemove}><Trash2 size={16} /></button></span></header>
-    {open && <div className="builder-card-body">
-      <p className="editor-help">{entry.description}</p>
-      <label>Applies to<select value={targetValue} onChange={(event) => {
-        const value = event.target.value;
-        if (value === "scene") onChange({ target: { kind: "scene" } });
-        else if (value === "point") onHere();
-        else onChange({ target: { kind: "object", id: value.slice(7) } });
-      }}>
-        {entry.targets.includes("scene") && <option value="scene">The whole space</option>}
-        {entry.targets.includes("point") && <option value="point">{effect.target.kind === "point" ? "This spot" : "Where I am looking"}</option>}
-        {entry.targets.includes("object") && objects.map((object) => <option key={object.id} value={`object:${object.id}`}>{object.name}</option>)}
-      </select></label>
-      {effect.target.kind === "point" && <button type="button" onClick={onHere}>Move it where I am looking</button>}
-      {entry.params.map((param) => <Param key={param.key} spec={param} value={effect.params[param.key]} onPreview={onPreview} onChange={(value) => onChange({ params: { ...effect.params, [param.key]: value } })} />)}
-      {effect.type !== "sound" && waitsForCue(effect.params) && <button type="button" onClick={onPlay}>Play it now</button>}
-      <label className="builder-check"><input type="checkbox" checked={Boolean(effect.always)} onChange={(event) => onChange({ always: event.target.checked })} /> Runs the whole time</label>
-    </div>}
-  </article>;
+  return <Collapsible open={open} asChild>
+    <article className={cn(CARD, "animate-rise")}>
+      <header className="flex items-center gap-1 pr-1.5"><button type="button" className={ROW_BUTTON} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span aria-hidden="true" className={MEDIA}><Sparkles className="size-3.5" /></span>
+        <span className="min-w-0 flex-1 truncate">{effect.name || entry.label}</span><span className="max-w-[40%] flex-none truncate text-xs font-normal text-muted-foreground">{effect.target.kind === "object" ? objectName(effect.target.id) : effect.target.kind === "point" ? "at a spot" : "whole space"}</span>
+        <ChevronDown aria-hidden="true" className={CHEVRON} /></button>
+        <IconButton label={`Remove ${entry.label}`} className={DANGER} onClick={onRemove}><Trash2 aria-hidden="true" /></IconButton></header>
+      <CollapsibleContent className={COLLAPSE}>
+        <div className={BODY}>
+          <p className={HELP}>{entry.description}</p>
+          <LabeledField label="Applies to"><Choice value={targetValue} onChange={(value) => {
+            if (value === "scene") onChange({ target: { kind: "scene" } });
+            else if (value === "point") onHere();
+            else onChange({ target: { kind: "object", id: value.slice(7) } });
+          }} items={[
+            ...(entry.targets.includes("scene") ? [{ value: "scene", label: "The whole space" }] : []),
+            ...(entry.targets.includes("point") ? [{ value: "point", label: effect.target.kind === "point" ? "This spot" : "Where I am looking" }] : []),
+            ...(entry.targets.includes("object") ? objects.map((object) => ({ value: `object:${object.id}`, label: object.name })) : [])
+          ]} /></LabeledField>
+          {effect.target.kind === "point" && <Button type="button" variant="outline" size="sm" className="self-start" onClick={onHere}><Crosshair aria-hidden="true" />Move it where I am looking</Button>}
+          {entry.params.map((param) => <Param key={param.key} spec={param} value={effect.params[param.key]} onPreview={onPreview} onChange={(value) => onChange({ params: { ...effect.params, [param.key]: value } })} />)}
+          {effect.type !== "sound" && waitsForCue(effect.params) && <Button type="button" variant="secondary" size="sm" className="self-start" onClick={onPlay}><Play aria-hidden="true" />Play it now</Button>}
+          <CheckRow checked={Boolean(effect.always)} onChange={(checked) => onChange({ always: checked })}>Runs the whole time</CheckRow>
+        </div>
+      </CollapsibleContent>
+    </article>
+  </Collapsible>;
 }
 
 /** A sound from the packs, grouped by kind, or the address of an audio file, with a play button. */
@@ -1137,17 +1438,23 @@ function SoundParam({ spec, value, onChange, onPreview }: { spec: Extract<ParamS
   const custom = !sounds.some((sound) => sound.id === value);
   const [address, setAddress] = useState(custom ? value : "");
   const groups: [string, string][] = [["music", "Music"], ["ambient", "Ambient"], ["sfx", "Sound effects"]];
-  return <div className="builder-sound">
-    <label>{spec.label}<div className="builder-row">
-      <select value={custom ? "custom" : value} onChange={(event) => { if (event.target.value !== "custom") onChange(event.target.value); else setAddress(""); }}>
-        {groups.filter(([kind]) => spec.kinds.includes(kind as never)).map(([kind, name]) => <optgroup key={kind} label={name}>
-          {sounds.filter((sound) => sound.kind === kind).map((sound) => <option key={sound.id} value={sound.id} title={sound.description}>{sound.label}</option>)}
-        </optgroup>)}
-        <option value="custom">Your own audio file</option>
-      </select>
-      <button type="button" aria-label="Play" title="Play" className="builder-play" onClick={() => onPreview(value)}><Play size={16} aria-hidden="true" /></button>
-    </div></label>
-    {custom && <input type="url" placeholder="https://example.com/music.mp3" value={address} onChange={(event) => {
+  return <div className="flex flex-col gap-2">
+    <LabeledField label={spec.label}><div className="flex gap-2">
+      <Choice value={custom ? "custom" : value} onChange={(next) => { if (next !== "custom") onChange(next); else setAddress(""); }} groups={[
+        ...groups.filter(([kind]) => spec.kinds.includes(kind as never)).map(([kind, name]) => ({
+          label: name,
+          items: sounds.filter((sound) => sound.kind === kind).map((sound) => ({ value: sound.id, label: sound.label, title: sound.description }))
+        })),
+        { label: "", items: [{ value: "custom", label: "Your own audio file" }] }
+      ]} />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button type="button" variant="outline" size="icon" aria-label="Play" className="group/play flex-none" onClick={() => onPreview(value)}><Play aria-hidden="true" className="transition-transform duration-150 group-hover/play:scale-110" /></Button>
+        </TooltipTrigger>
+        <TooltipContent>Play</TooltipContent>
+      </Tooltip>
+    </div></LabeledField>
+    {custom && <Input type="url" placeholder="https://example.com/music.mp3" value={address} onChange={(event) => {
       setAddress(event.target.value);
       if (/^https:\/\/\S+$/.test(event.target.value.trim())) onChange(event.target.value.trim());
     }} />}
@@ -1158,12 +1465,10 @@ function Param({ spec, value, onChange, onPreview }: { spec: ParamSpec; value: u
   if (spec.type === "sound") return <SoundParam spec={spec} value={typeof value === "string" ? value : spec.default} onChange={onChange} onPreview={onPreview} />;
   if (spec.type === "number") {
     const number = typeof value === "number" ? value : spec.default;
-    return <label className="builder-range">{spec.label}<span>{number}</span>
-      <input type="range" min={spec.min} max={spec.max} step={spec.step ?? (spec.max - spec.min) / 100} value={number} onChange={(event) => onChange(Number(event.target.value))} /></label>;
+    return <LabeledField label={spec.label} aside={<span className="font-normal text-muted-foreground tabular-nums">{number}</span>}>
+      <Range min={spec.min} max={spec.max} step={spec.step ?? (spec.max - spec.min) / 100} value={number} onChange={(event) => onChange(Number(event.target.value))} /></LabeledField>;
   }
-  if (spec.type === "color") return <label className="builder-color">{spec.label}<input type="color" value={typeof value === "string" ? value : spec.default} onChange={(event) => onChange(event.target.value)} /></label>;
-  if (spec.type === "boolean") return <label className="builder-check"><input type="checkbox" checked={typeof value === "boolean" ? value : spec.default} onChange={(event) => onChange(event.target.checked)} /> {spec.label}</label>;
-  return <label>{spec.label}<select value={typeof value === "string" ? value : spec.default} onChange={(event) => onChange(event.target.value)}>
-    {spec.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-  </select></label>;
+  if (spec.type === "color") return <ColorField label={spec.label} value={typeof value === "string" ? value : spec.default} onChange={onChange} />;
+  if (spec.type === "boolean") return <CheckRow checked={typeof value === "boolean" ? value : spec.default} onChange={onChange}>{spec.label}</CheckRow>;
+  return <LabeledField label={spec.label}><Choice value={typeof value === "string" ? value : spec.default} onChange={onChange} items={spec.options.map((option) => ({ value: option.value, label: option.label }))} /></LabeledField>;
 }

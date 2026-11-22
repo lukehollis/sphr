@@ -1,8 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { Bot, Check, X } from "lucide-react";
 import AuthShell from "./site/AuthShell";
-import { accountRequest } from "./AccountAuth";
+import { accountRequest, Arrow, AuthHeading, AuthSwitch, FormError, SubmitButton } from "./AccountAuth";
+import { Spinner } from "@/components/ui/spinner";
+import { cn } from "@/lib/utils";
 
 type Link = { code: string; client: string; approved: boolean };
 
@@ -25,21 +28,29 @@ export default function AgentConnect({ brand, email, link }: { brand: string; em
     : state === "linked" ? `You can close this tab and go back to ${client}.`
     : state === "declined" ? `${client} was not linked. You can close this tab.`
     : `${client} will be able to add spaces and upload files to ${email}.`;
-  return <AuthShell brand={brand} headline="Host 3D captures as virtual spaces.">
-    <div className="site-auth-form">
-      <div className="site-auth-heading"><span className="site-code">A.6</span><h2>{heading}</h2><p>{lede}</p></div>
-      {link && state === "ask" && <>
-        <div className="site-agent-code">
-          <span>Code</span>
-          <strong>{link.code}</strong>
-          <p>Only link it if your agent shows this same code.</p>
+  return <AuthShell brand={brand} label="Connect an agent" code="06">
+    <span key={state} aria-hidden="true" className={cn("mt-7 grid size-12 place-items-center animate-pop",
+      state === "linked" ? "bg-success/10 text-success" : state === "declined" || !link ? "bg-[#f1f0ee] text-neutral-600" : "bg-ink text-white")}>
+      {state === "linked" ? <Check className="size-6" /> : state === "declined" || !link ? <X className="size-6" /> : <Bot className="size-6" />}
+    </span>
+    <AuthHeading title={heading}>{lede}</AuthHeading>
+    {link && state === "ask" && <div className="mt-7 flex flex-col gap-5">
+      <div className="grid gap-3 border border-hairline bg-[#f1f0ee] p-4 text-center">
+        <span className="pixel-label text-neutral-600">Code</span>
+        <strong className="sr-only">{link.code}</strong>
+        <div className="flex w-full items-center justify-center gap-1 font-mono" aria-hidden="true">
+          {[...link.code].map((letter, index) => letter === "-"
+            ? <span key={index} className="shrink-0 px-0.5 text-neutral-500">–</span>
+            : <span key={index} className="grid h-11 min-w-0 max-w-9 flex-1 place-items-center border border-neutral-500 bg-white text-lg font-bold animate-pop" style={{ animationDelay: `${index * 40}ms` }}>{letter}</span>)}
         </div>
-        {error && <p className="site-alert" role="alert">{error}</p>}
-        <button type="button" className="site-button site-button-accent site-button-block" disabled={busy} onClick={() => answer(true)}>
-          {busy ? "Linking…" : "Link agent"}<span aria-hidden="true">→</span></button>
-        <p className="site-auth-switch"><button type="button" className="site-link-button" disabled={busy} onClick={() => answer(false)}>Cancel</button></p>
-      </>}
-      {(!link || state !== "ask") && <p className="site-auth-switch"><a href="/account">Go to your spaces</a></p>}
-    </div>
+        <p className="text-sm text-neutral-600">Only link it if your agent shows this same code.</p>
+      </div>
+      {error && <FormError>{error}</FormError>}
+      <SubmitButton type="button" disabled={busy} onClick={() => answer(true)}>
+        {busy ? <><span>Linking…</span><Spinner aria-hidden="true" /></> : <>Link agent<Arrow /></>}</SubmitButton>
+    </div>}
+    {link && state === "ask"
+      ? <AuthSwitch><button type="button" className="rounded-sm text-ink underline underline-offset-[3px] outline-none transition-colors hover:text-brand focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50" disabled={busy} onClick={() => answer(false)}>Cancel</button></AuthSwitch>
+      : <AuthSwitch><a href="/account">Go to your spaces →</a></AuthSwitch>}
   </AuthShell>;
 }

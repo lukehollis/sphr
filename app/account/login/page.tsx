@@ -8,7 +8,7 @@ import { pickedPlan } from "@/lib/server/billing";
 import { buildScenePreview } from "@/lib/server/user-tours";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Sign in", robots: { index: false, follow: false } };
+export const metadata = { title: "Log in", robots: { index: false, follow: false } };
 
 export default async function AccountLoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
   if (!accountsEnabled()) notFound();

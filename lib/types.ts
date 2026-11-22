@@ -495,6 +495,7 @@ export type ObjectTransform = { position: [number, number, number]; rotation: [n
 
 /** Where a click put a tag: a surface and the way it faces, or a direction from a panorama with nothing to stand on. */
 export type TagSpot = Pick<SpaceTag, "position" | "normal" | "nodeId">;
+export type TagHover = { id: string; x: number; y: number };
 
 export type RuntimeCallbacks = {
   onState?: (state: RuntimeState) => void;
@@ -512,6 +513,8 @@ export type RuntimeCallbacks = {
   onXrAction?: (id: string) => void;
   /** The browser gave a lost WebGL context back, and the space drew again. */
   onContextRestored?: (details: string) => void;
+  /** The pointer is over a tag (where, in CSS pixels from the canvas's top left), or left it. */
+  onTagHover?: (hover: TagHover | null) => void;
   /** A tag was clicked (null: a click elsewhere let the open one go). */
   onTagSelect?: (id: string | null) => void;
   /** Editor: where the click after startTagPlacement put a tag (null: it found nothing to stand on). */

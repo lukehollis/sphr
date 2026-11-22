@@ -2,12 +2,16 @@ import type { Vector3Like } from "@/lib/types";
 
 /**
  * A tag in a space, like a Mattertag: a pin on a surface that opens a card with a title, a
- * description and a photo, video or link. Tags imported with a capture are in its bootstrap
- * (`space.space_data.tags`, written by scripts/matterport/web_archive.py). An owner's edits are
- * kept by the app (lib/server/space-tags.ts) and replace them; restoring brings them back.
+ * description and a photo, video or link. A label is the lighter annotation: its title floats in
+ * the space as a pill, and opens a card only when it has more to say. Tags imported with a capture
+ * are in its bootstrap (`space.space_data.tags`, written by scripts/matterport/web_archive.py). An
+ * owner's edits are kept by the app (lib/server/space-tags.ts) and replace them; restoring brings
+ * them back.
  */
 export type SpaceTag = {
   id: string;
+  /** A pin with a card (the default), or a text label floating in the space. */
+  kind?: TagKind;
   title: string;
   /** Plain text; web addresses in it become links. */
   description?: string;
@@ -17,6 +21,8 @@ export type SpaceTag = {
   normal?: Vector3Like;
   /** The disc's color, #rrggbb. */
   color?: string;
+  /** An icon in the disc (lib/tag-icons.ts); without one the disc is plain. */
+  icon?: string;
   media?: TagMedia;
   /** Where an imported tag came from, such as "matterport". */
   source?: string;
@@ -25,10 +31,28 @@ export type SpaceTag = {
 };
 
 export type TagMedia = { type: "image" | "video" | "link"; url: string };
+export type TagKind = "tag" | "label";
+
+/** The icons a tag's disc can carry; lib/tag-icons.ts draws them (kept apart so the server needn't load the drawings). */
+export const tagIconIds = ["info", "star", "camera", "video", "link", "pin", "landmark", "question", "alert", "wrench", "door",
+  "utensils", "bed", "bath", "sofa", "lightbulb", "flag", "heart", "gem", "leaf", "sparkles"] as const;
+export type TagIconId = (typeof tagIconIds)[number];
+
+/** Dark ink on light tag colors (white, yellow), white on the rest. */
+export function tagInk(color: string) {
+  const value = parseInt(color.replace("#", "").padEnd(6, "0").slice(0, 6), 16);
+  const [r, g, b] = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.68 ? "#111111" : "#ffffff";
+}
+
+/** Whether a tag opens a card: pins always do; a label only when it has a description or media. */
+export function opensCard(tag: SpaceTag) {
+  return tag.kind !== "label" || Boolean(tag.description || tag.media);
+}
 
 export const tagLimits = { tags: 300, title: 200, description: 5000, url: 2000 } as const;
 /** The colors the editor offers; the first is a new tag's. */
-export const tagColors = ["#0098db", "#e03c31", "#f7c948", "#2e9d62", "#8b5cf6", "#ffffff", "#111111"] as const;
+export const tagColors = ["#0098db", "#e03c31", "#f97316", "#f7c948", "#2e9d62", "#14b8a6", "#8b5cf6", "#ec4899", "#ffffff", "#111111"] as const;
 export const defaultTagColor = tagColors[0];
 
 export class SpaceTagError extends Error {}
@@ -82,6 +106,10 @@ export function parseSpaceTag(value: unknown): SpaceTag {
   const title = text(input.title, tagLimits.title, "title");
   if (!title) throw new SpaceTagError("Give every tag a title.");
   const tag: SpaceTag = { id: input.id, title, position: vector(input.position, "position") };
+  if (input.kind !== undefined && input.kind !== null && input.kind !== "tag") {
+    if (input.kind !== "label") throw new SpaceTagError("A tag is a pin or a label.");
+    tag.kind = "label";
+  }
   const description = text(input.description, tagLimits.description, "description", true);
   if (description) tag.description = description;
   if (input.normal !== undefined && input.normal !== null) {
@@ -92,6 +120,10 @@ export function parseSpaceTag(value: unknown): SpaceTag {
   if (input.color !== undefined && input.color !== null) {
     if (typeof input.color !== "string" || !/^#[0-9a-f]{6}$/i.test(input.color)) throw new SpaceTagError("Choose a tag's color as #rrggbb.");
     tag.color = input.color.toLowerCase();
+  }
+  if (input.icon !== undefined && input.icon !== null && input.icon !== "") {
+    if (typeof input.icon !== "string" || !(tagIconIds as readonly string[]).includes(input.icon)) throw new SpaceTagError("Choose a tag's icon from the list.");
+    tag.icon = input.icon;
   }
   const attached = media(input.media);
   if (attached) tag.media = attached;

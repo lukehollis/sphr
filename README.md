@@ -341,6 +341,26 @@ Common tourpoint fields:
 - `sounds`: audio IDs to play at this step
 - `extra`: runtime mode such as `nightMode`, `shrinkToPoints`, or `projectToSplats`
 
+## Tags and labels
+
+Spaces carry Mattertag-style annotations in `space.space_data.tags` (see `lib/space-tags.ts`):
+
+- **Tags** are colored discs on a short stem from the surface they stand on, optionally with an
+  icon. Hovering one previews it; clicking opens a card with its title, description (web addresses
+  become links) and a photo, video (YouTube, Vimeo or a file) or link, and turns the view toward it.
+- **Labels** (`kind: "label"`) are text pills floating in the space, for naming rooms and features.
+  A label with a description or media opens a card like a tag.
+
+Walls hide tags behind them. Visitors find every tag in the searchable list under the tags button,
+can hide them all, and step between cards. `?tag=<id>` opens a tag's card when the space loads;
+`?tags=0` (or Matterport's `?mt=0`) hides tags in an embed.
+
+Owners edit tags in the space editor's **Tags** tab: add a tag or label and click a surface to place
+it, then set its title, text, color, icon and media, move it to another spot, duplicate or delete it.
+Changes show in the space as you type and are published with **Save tags**. Tags imported from a
+Matterport space (`docs/matterport-web-archives.md`) are the defaults; an owner's saved list replaces
+them, and **Restore imported** brings them back.
+
 ## Scene Graph
 
 The scene graph lets a tour add persistent or step-specific 3D content around the main capture.

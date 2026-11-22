@@ -1,12 +1,18 @@
 "use client";
 
-import { useState } from "react";
-import { Heart, MapPin, Link as LinkIcon, Share2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { CalendarDays, Check, Heart, MapPin, Link as LinkIcon, Pencil, Share2, UserCheck, UserPlus } from "lucide-react";
 import SiteHeader from "./site/SiteHeader";
 import { ConstructionDrawing, SiteFooter, type NavItem } from "./site/Chrome";
-import { legalLinks } from "./AccountDashboard";
+import { SiteMain, SiteShell } from "./site/Page";
+import { Feedback, legalLinks, Section, Tile, TileArt, TileBadge, TileImage, tileFrame, tileGrid, tileLift } from "./AccountDashboard";
 import { accountRequest } from "./AccountAuth";
 import type { SharedCapture, SharedTour } from "@/lib/server/profiles";
+import { Avatar as AvatarRoot, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { cn } from "@/lib/utils";
 
 export type ProfilePageData = {
   handle: string; name: string; bio: string | null; location: string | null; website: string | null;
@@ -18,9 +24,11 @@ export type ProfilePageData = {
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export function Avatar({ name, src, size = "large" }: { name: string; src: string | null; size?: "large" | "small" }) {
-  return <span className={`profile-avatar profile-avatar-${size}`} aria-hidden="true">
-    {src ? <img src={src} alt="" width={512} height={512} /> : <span>{name.slice(0, 1).toUpperCase()}</span>}
-  </span>;
+  const large = size === "large";
+  return <AvatarRoot aria-hidden="true" className={cn(large ? "size-24 ring-4 ring-background shadow-md sm:size-32" : "size-8")}>
+    {src && <AvatarImage src={src} alt="" width={512} height={512} className="object-cover" />}
+    <AvatarFallback className={cn("bg-foreground font-semibold text-background", large ? "text-4xl sm:text-5xl" : "text-sm")}>{name.slice(0, 1).toUpperCase()}</AvatarFallback>
+  </AvatarRoot>;
 }
 
 /** Copies or shares a page's address, saying when it worked. */
@@ -33,12 +41,22 @@ export function ShareButton({ title, path, label = "Share" }: { title: string; p
       else { await navigator.clipboard.writeText(url); setDone(true); window.setTimeout(() => setDone(false), 2000); }
     } catch { /* the visitor closed the share sheet */ }
   }
-  return <button type="button" className="site-button site-button-secondary profile-share" onClick={() => void share()}>
-    <Share2 size={16} aria-hidden="true" />{done ? "Link copied" : label}
-  </button>;
+  return <Button type="button" variant="outline" className="group/button" onClick={() => void share()}>
+    {done ? <Check aria-hidden="true" className="text-emerald-600 animate-pop" /> : <Share2 aria-hidden="true" className="transition-transform duration-200 group-hover/button:-rotate-12" />}
+    {done ? "Link copied" : label}
+  </Button>;
 }
 
-export default function ProfileView({ brand, profile, nav }: { brand: string; profile: ProfilePageData; nav: NavItem[] }) {
+/** The wide picture at the top of a profile, or graph paper until there is one. */
+export function ProfileCover({ src, children }: { src: string | null; children?: ReactNode }) {
+  return <div className="relative -mx-4 aspect-[3/1] overflow-hidden border-y bg-muted sm:mx-0 sm:rounded-xl sm:border animate-in fade-in duration-500">
+    {src ? <img src={src} alt="" width={2400} height={800} className="size-full object-cover" />
+      : <span aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-[size:24px_24px] [mask-image:linear-gradient(to_bottom,black,transparent_120%)]" />}
+    {children}
+  </div>;
+}
+
+export default function ProfileView({ brand, profile, nav, account }: { brand: string; profile: ProfilePageData; nav: NavItem[]; /** The signed-in visitor's email, for the account menu. */ account?: string }) {
   const [following, setFollowing] = useState(profile.viewer.following);
   const [followers, setFollowers] = useState(profile.followers);
   const [busy, setBusy] = useState(false);
@@ -56,68 +74,65 @@ export default function ProfileView({ brand, profile, nav }: { brand: string; pr
 
   const joined = new Date(profile.joined).toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const empty = !profile.tours.length && !profile.captures.length;
-  return <div className="site"><div className="site-frame">
-    <SiteHeader brand={brand} home="/account" nav={nav} />
-    <main className="site-main profile">
-      <div className="profile-cover">{profile.cover ? <img src={profile.cover} alt="" width={2400} height={800} /> : <span className="profile-cover-paper" aria-hidden="true" />}</div>
-      <div className="profile-head">
-        <Avatar name={profile.name} src={profile.avatar} />
-        <div className="profile-id">
-          <h1>{profile.name}</h1>
-          <p>@{profile.handle}</p>
+  return <SiteShell>
+    <SiteHeader brand={brand} home={account ? "/account" : "/"} nav={nav} account={account} signOut={account ? "account" : undefined} />
+    <SiteMain className="pt-0 sm:pt-8">
+      <ProfileCover src={profile.cover} />
+      <div className="relative -mt-12 flex flex-wrap items-end gap-x-5 gap-y-4 sm:-mt-14 sm:px-6">
+        <div className="animate-pop"><Avatar name={profile.name} src={profile.avatar} /></div>
+        <div className="min-w-0 flex-1 basis-60 pb-1 animate-rise">
+          <h1 className="text-2xl font-semibold tracking-tight break-words sm:text-3xl">{profile.name}</h1>
+          <p className="text-muted-foreground">@{profile.handle}</p>
         </div>
-        <div className="profile-actions">
-          {profile.viewer.self ? <a className="site-button site-button-secondary" href="/account/profile">Edit profile</a>
-            : <button type="button" className={`site-button${following ? " site-button-secondary" : ""}`} aria-pressed={following} disabled={busy} onClick={() => void follow()}>
-              {following ? "Following" : "Follow"}</button>}
+        <div className="flex w-full gap-2 pb-1 animate-rise sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none" style={{ animationDelay: "60ms" }}>
+          {profile.viewer.self ? <Button asChild variant="outline"><a href="/account/profile"><Pencil aria-hidden="true" />Edit profile</a></Button>
+            : <Button type="button" variant={following ? "outline" : "default"} aria-pressed={following} disabled={busy} onClick={() => void follow()} className="min-w-28 transition-all active:scale-95">
+              {following ? <UserCheck aria-hidden="true" className="animate-pop" /> : <UserPlus aria-hidden="true" />}
+              {following ? "Following" : "Follow"}</Button>}
           <ShareButton title={`${profile.name} on ${brand}`} path={profile.path} />
         </div>
       </div>
-      {error && <p className="site-alert" role="alert">{error}</p>}
-      {profile.bio && <p className="profile-bio">{profile.bio}</p>}
-      <ul className="profile-facts">
-        {profile.location && <li><MapPin size={15} aria-hidden="true" />{profile.location}</li>}
-        {profile.website && <li><LinkIcon size={15} aria-hidden="true" /><a href={profile.website} rel="noopener nofollow ugc" target="_blank">{profile.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a></li>}
-        <li>Joined {joined}</li>
-      </ul>
-      <dl className="profile-counts">
-        <div><dt>Tours</dt><dd>{profile.tours.length}</dd></div>
-        <div><dt>Captures</dt><dd>{profile.captures.length}</dd></div>
-        <div><dt>Followers</dt><dd>{followers}</dd></div>
-        <div><dt>Following</dt><dd>{profile.following}</dd></div>
-      </dl>
+      <div className="mt-6 grid gap-5 sm:px-6">
+        <Feedback error={error} className="mb-0" />
+        {profile.bio && <p className="max-w-2xl text-base leading-7 whitespace-pre-line text-pretty animate-rise" style={{ animationDelay: "90ms" }}>{profile.bio}</p>}
+        <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground animate-rise [&_svg]:size-4 [&_svg]:shrink-0" style={{ animationDelay: "120ms" }}>
+          {profile.location && <li className="inline-flex items-center gap-1.5"><MapPin aria-hidden="true" />{profile.location}</li>}
+          {profile.website && <li className="inline-flex min-w-0 items-center gap-1.5"><LinkIcon aria-hidden="true" /><a className="truncate font-medium text-foreground underline-offset-4 hover:underline" href={profile.website} rel="noopener nofollow ugc" target="_blank">{profile.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a></li>}
+          <li className="inline-flex items-center gap-1.5"><CalendarDays aria-hidden="true" />Joined {joined}</li>
+        </ul>
+        <dl className="grid max-w-xl grid-cols-2 overflow-hidden rounded-xl border bg-card shadow-xs animate-rise sm:grid-cols-4" style={{ animationDelay: "150ms" }}>
+          {([["Tours", profile.tours.length], ["Captures", profile.captures.length], ["Followers", followers], ["Following", profile.following]] as const).map(([label, count], index) =>
+            <div key={label} className={cn("flex flex-col-reverse gap-0.5 px-4 py-3", index % 2 === 1 && "border-l", index > 1 && "border-t sm:border-t-0", index === 2 && "sm:border-l")}>
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className="text-2xl font-semibold tracking-tight tabular-nums">{count}</dd>
+            </div>)}
+        </dl>
+      </div>
 
-      {profile.tours.length > 0 && <section className="profile-section" aria-labelledby="profile-tours">
-        <h2 id="profile-tours">Tours</h2>
-        <div className="spaces-grid">{profile.tours.map(tour => <article key={tour.id} className="space-card">
-          <a className="space-card-media" href={tour.path} aria-label={`Open ${tour.title}`}>
-            {tour.thumbnail ? <img src={tour.thumbnail} alt="" loading="lazy" width={960} height={640} /> : <span className="space-art" aria-hidden="true"><ConstructionDrawing /></span>}
-            <span className="space-card-tag profile-kind">{tour.kind === "hunt" ? "Scavenger hunt" : "Guided tour"}</span>
-          </a>
-          <div className="space-card-body">
-            <h3><a href={tour.path}>{tour.title}</a></h3>
-            <p className="profile-card-line"><span>{tour.space ? `In ${tour.space}` : tour.stops ? plural(tour.stops, "stop", "stops") : null}</span>
-              {tour.hearts !== null && <span className="profile-hearts" aria-label={plural(tour.hearts, "heart", "hearts")}><Heart size={13} aria-hidden="true" />{tour.hearts}</span>}</p>
-          </div>
-        </article>)}</div>
-      </section>}
+      {profile.tours.length > 0 && <Section id="profile-tours" title="Tours">
+        <div className={tileGrid}>{profile.tours.map((tour, index) => <Tile key={tour.id} index={index} title={<a href={tour.path}>{tour.title}</a>}
+          media={<a className={cn(tileFrame, tileLift)} href={tour.path} aria-label={`Open ${tour.title}`}>
+            {tour.thumbnail ? <TileImage src={tour.thumbnail} /> : <TileArt />}
+            <TileBadge><Badge variant="outline" className="rounded-full">{tour.kind === "hunt" ? "Scavenger hunt" : "Guided tour"}</Badge></TileBadge>
+          </a>}>
+          <p className="flex items-center justify-between gap-3 text-sm text-muted-foreground"><span className="min-w-0 truncate">{tour.space ? `In ${tour.space}` : tour.stops ? plural(tour.stops, "stop", "stops") : null}</span>
+            {tour.hearts !== null && <span className="inline-flex shrink-0 items-center gap-1 tabular-nums text-foreground" aria-label={plural(tour.hearts, "heart", "hearts")}><Heart aria-hidden="true" className="size-3.5 text-brand" fill={tour.hearts ? "currentColor" : "none"} />{tour.hearts}</span>}</p>
+        </Tile>)}</div>
+      </Section>}
 
-      {profile.captures.length > 0 && <section className="profile-section" aria-labelledby="profile-captures">
-        <h2 id="profile-captures">Captures</h2>
-        <div className="spaces-grid">{profile.captures.map(capture => <article key={capture.sceneId} className="space-card">
-          <a className="space-card-media" href={capture.path} aria-label={`Open ${capture.title}`}><img src={capture.thumbnail} alt="" loading="lazy" width={960} height={640} /></a>
-          <div className="space-card-body"><h3><a href={capture.path}>{capture.title}</a></h3></div>
-        </article>)}</div>
-      </section>}
+      {profile.captures.length > 0 && <Section id="profile-captures" title="Captures">
+        <div className={tileGrid}>{profile.captures.map((capture, index) => <Tile key={capture.sceneId} index={index} title={<a href={capture.path}>{capture.title}</a>}
+          media={<a className={cn(tileFrame, tileLift)} href={capture.path} aria-label={`Open ${capture.title}`}><TileImage src={capture.thumbnail} /></a>} />)}</div>
+      </Section>}
 
-      {empty && <div className="site-empty profile-empty">
-        <ConstructionDrawing />
-        <div>
-          <h3>{profile.viewer.self ? "Share a tour or a capture to show it here" : "Nothing shared yet"}</h3>
-          <p>{profile.viewer.self ? "Tours you share and spaces you make public appear on your profile." : `When ${profile.name} shares a tour or a capture, it appears here.`}</p>
-        </div>
-      </div>}
-    </main>
+      {empty && <Empty className="mt-12 border bg-muted/30 animate-rise">
+        <EmptyHeader className="max-w-md">
+          <EmptyMedia><ConstructionDrawing className="w-36 opacity-80" /></EmptyMedia>
+          <EmptyTitle><h3>{profile.viewer.self ? "Share a tour or a capture to show it here" : "Nothing shared yet"}</h3></EmptyTitle>
+          <EmptyDescription>{profile.viewer.self ? "Tours you share and spaces you make public appear on your profile." : `When ${profile.name} shares a tour or a capture, it appears here.`}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>}
+    </SiteMain>
     <SiteFooter brand={brand} links={legalLinks} />
-  </div></div>;
+  </SiteShell>;
 }

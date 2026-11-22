@@ -34,8 +34,8 @@ export default async function ProfilePage({ params }: Props) {
   if (handle !== profile.handle) redirect(`/u/${profile.handle}`);
   const user = await currentUser();
   const nav = user ? [{ href: "/account", label: "Your spaces" }, { href: "/account/profile", label: "Profile", current: user.id === profile.userId }]
-    : [{ href: `/account/login?next=${encodeURIComponent(`/u/${profile.handle}`)}`, label: "Sign in" }];
-  return <ProfileView brand={siteBrand()} nav={nav} profile={{
+    : [{ href: "/learn", label: "How it works" }, { href: "/pricing", label: "Pricing" }];
+  return <ProfileView brand={siteBrand()} nav={nav} account={user?.email} profile={{
     handle: profile.handle, name: profile.name || profile.handle, bio: profile.bio, location: profile.location, website: profile.website,
     avatar: profile.avatar, cover: profile.cover, joined: readUser(profile.userId)?.created ?? profile.created, path: `/u/${profile.handle}`, ...followCounts(profile.userId),
     tours: await sharedTours(profile.userId), captures: await sharedCaptures(profile.userId),

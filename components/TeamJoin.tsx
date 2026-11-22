@@ -1,8 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { Check, Info, Users } from "lucide-react";
 import AuthShell from "./site/AuthShell";
-import { accountRequest } from "./AccountAuth";
+import { accountRequest, Arrow, AuthHeading, AuthSwitch, FormError, FormNote, SubmitButton } from "./AccountAuth";
+import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { Spinner } from "@/components/ui/spinner";
 
 type InviteView = {
   id: string;
@@ -92,72 +95,70 @@ export default function TeamJoin({
             ? `Confirm ${user.email} first so we know you own this @${invite.joinDomain} address, then join ${invite.name} below.`
             : `Signed in as ${user.email}.${invite.planName ? ` ${invite.name} is on the ${invite.planName} plan.` : ""}`;
 
-  return <AuthShell brand={brand} headline="Host 3D captures as virtual spaces.">
-    <div className="site-auth-form">
-      <div className="site-auth-heading">
-        <span className="site-code">T.1</span>
-        <h2>{heading}</h2>
-        <p>{lede}</p>
-      </div>
+  const linkButton = "rounded-sm font-bold text-ink underline underline-offset-[3px] outline-none transition-colors hover:text-brand focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50";
 
-      {invite && !joined && <div className="site-agent-code">
-        <span>Team invitation</span>
-        <strong>{invite.name}</strong>
-        <p>
-          {invite.joinDomain ? `For @${invite.joinDomain} accounts` : "Team workspace"}
-          {invite.planName ? ` · ${invite.planName} plan` : ""}
-        </p>
-      </div>}
+  return <AuthShell brand={brand} label="Team invitation" code="07">
+    {invite && joined && <span className="mt-7 grid size-12 place-items-center bg-success/10 text-success animate-pop" aria-hidden="true"><Check className="size-6" /></span>}
+    <AuthHeading title={heading}>{lede}</AuthHeading>
+    <div className="mt-7 flex flex-col gap-5">
 
-      {error && <p className="site-alert" role="alert">{error}</p>}
-      {resent && <p className="site-note" role="status">Confirmation link sent to {user?.email}.</p>}
+      {invite && !joined && <Item variant="outline" className="border-hairline bg-[#f1f0ee] animate-in fade-in slide-in-from-bottom-1 duration-300">
+        <ItemMedia variant="icon" className="size-10 rounded-none border-hairline bg-white"><Users aria-hidden="true" /></ItemMedia>
+        <ItemContent className="min-w-0 gap-0.5">
+          <span className="pixel-label text-brand">Team invitation</span>
+          <ItemTitle className="mt-1 w-full"><strong className="truncate text-base font-bold">{invite.name}</strong></ItemTitle>
+          <ItemDescription>
+            {invite.joinDomain ? `For @${invite.joinDomain} accounts` : "Team workspace"}
+            {invite.planName ? ` · ${invite.planName} plan` : ""}
+          </ItemDescription>
+        </ItemContent>
+      </Item>}
+
+      {error && <FormError>{error}</FormError>}
+      {resent && <FormNote>Confirmation link sent to {user?.email}.</FormNote>}
 
       {!invite && (
-        <p className="site-auth-switch"><a href="/account">Go to your spaces</a></p>
+        <AuthSwitch><a href="/account">Go to your spaces →</a></AuthSwitch>
       )}
 
       {invite && joined && <>
-        <a className="site-button site-button-accent site-button-block" href="/account">
-          Go to your spaces<span aria-hidden="true">→</span>
-        </a>
-        <p className="site-auth-switch"><a href="/account/team">View team settings</a></p>
+        <SubmitButton asChild><a href="/account">Go to your spaces<Arrow /></a></SubmitButton>
+        <AuthSwitch><a href="/account/team">View team settings →</a></AuthSwitch>
       </>}
 
       {invite && !joined && !user && <>
-        <a className="site-button site-button-accent site-button-block" href={`/account/signup?next=${encodeURIComponent(returnPath)}`}>
-          Create an account<span aria-hidden="true">→</span>
-        </a>
-        <p className="site-auth-switch">
-          Already have an account? <a href={`/account/login?next=${encodeURIComponent(returnPath)}`}>Sign in</a>
-        </p>
+        <SubmitButton asChild><a href={`/account/signup?next=${encodeURIComponent(returnPath)}`}>Create an account<Arrow /></a></SubmitButton>
+        <AuthSwitch>
+          Already have an account? <a href={`/account/login?next=${encodeURIComponent(returnPath)}`}>Log in →</a>
+        </AuthSwitch>
       </>}
 
       {invite && !joined && user && domainMismatch && <>
-        <button type="button" className="site-button site-button-accent site-button-block" disabled={busy} onClick={() => void signOutAndSwitch()}>
-          {busy ? "Switching…" : `Use an @${invite.joinDomain} account`}<span aria-hidden="true">→</span>
-        </button>
-        <p className="site-auth-switch"><a href="/account">Back to your spaces</a></p>
+        <SubmitButton type="button" disabled={busy} onClick={() => void signOutAndSwitch()}>
+          {busy ? <><span>Switching…</span><Spinner aria-hidden="true" /></> : <>{`Use an @${invite.joinDomain} account`}<Arrow /></>}
+        </SubmitButton>
+        <AuthSwitch><a href="/account">Back to your spaces →</a></AuthSwitch>
       </>}
 
       {invite && !joined && user && !domainMismatch && <>
         {user.otherTeamName && (
-          <p className="site-note" role="status">
-            You are currently a member of {user.otherTeamName}. Leave {user.otherTeamName} in <a href="/account/team">Team settings</a> before joining {invite.name}.
-          </p>
+          <FormNote icon={<Info aria-hidden="true" />}>
+            You are currently a member of {user.otherTeamName}. Leave {user.otherTeamName} in <a className="font-medium underline underline-offset-4" href="/account/team">Team settings</a> before joining {invite.name}.
+          </FormNote>
         )}
-        <button type="button" className="site-button site-button-accent site-button-block"
+        <SubmitButton type="button"
           disabled={busy || Boolean(user.otherTeamName)} onClick={() => void join()}>
-          {busy ? "Joining…" : `Join ${invite.name}`}<span aria-hidden="true">→</span>
-        </button>
+          {busy ? <><span>Joining…</span><Spinner aria-hidden="true" /></> : <>{`Join ${invite.name}`}<Arrow /></>}
+        </SubmitButton>
         {needsVerification && (
-          <p className="site-auth-switch">
+          <p className="text-sm text-neutral-600">
             Need a new confirmation email?{" "}
-            <button type="button" className="site-link-button" disabled={busy} onClick={() => void resendVerification()}>
+            <button type="button" className={linkButton} disabled={busy} onClick={() => void resendVerification()}>
               Send a new link
             </button>
           </p>
         )}
-        <p className="site-auth-switch"><a href="/account">Go to your spaces</a></p>
+        <AuthSwitch><a href="/account">Go to your spaces →</a></AuthSwitch>
       </>}
     </div>
   </AuthShell>;

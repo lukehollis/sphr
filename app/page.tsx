@@ -23,5 +23,5 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   // The collection is an admin index; public scenes remain reachable by their URLs. With customer
   // accounts, someone who types the bare address is a customer looking for their spaces.
   if (accessControlled() && !(await isAdmin())) redirect(accountsEnabled() ? "/account" : "/admin/login?next=%2F");
-  return <SceneLibrary scenes={await readSceneCatalog()} showAdminLink={accessControlled()} brand={siteBrand()} />;
+  return <SceneLibrary scenes={await readSceneCatalog()} showAdminLink={accessControlled()} brand={siteBrand()} accounts={accountsEnabled()} />;
 }

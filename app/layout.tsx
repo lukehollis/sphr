@@ -3,6 +3,11 @@ import Analytics from "@/components/Analytics";
 import GoogleAnalytics from "@/components/GoogleAnalytics";
 import { siteBrand } from "@/lib/server/brand";
 import { missingPartScript } from "@/lib/missing-part";
+import { GeistMono } from "geist/font/mono";
+import { pixelFont, textFont } from "@/app/design-system/fonts";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import AppToaster from "@/components/AppToaster";
+import { cn } from "@/lib/utils";
 import "./globals.css";
 
 // The site's own name (a deployment's brand) in the browser tab, read when the page is served.
@@ -26,12 +31,16 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" data-theme="dark">
+    <html lang="en" className={cn(textFont.variable, GeistMono.variable, pixelFont.variable)} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: arrivedScript }} />
         <script dangerouslySetInnerHTML={{ __html: missingPartScript(process.env.NEXT_PUBLIC_SPHR_ANALYTICS === "1") }} />
       </head>
-      <body>{children}<GoogleAnalytics /><Analytics /></body>
+      <body className="font-sans">
+        <TooltipProvider delayDuration={250} skipDelayDuration={400}>{children}</TooltipProvider>
+        <AppToaster />
+        <GoogleAnalytics /><Analytics />
+      </body>
     </html>
   );
 }

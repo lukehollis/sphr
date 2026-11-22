@@ -1,15 +1,35 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, Globe, Link2, Lock, Pencil, Plus, Route, Sparkles, Trash2, Upload } from "lucide-react";
+import { toast } from "sonner";
 import { accountRequest } from "./AccountAuth";
 import { googleEvent, track } from "./Analytics";
 import { accountNav, legalLinks, spaceStatus } from "./AccountDashboard";
 import SiteHeader from "./site/SiteHeader";
 import { SectionHeader, SiteFooter, StatusMark } from "./site/Chrome";
+import { PageHeader, SiteMain, SiteShell } from "./site/Page";
 import UploadModal, { batchActive, useUploadBatches } from "./UploadModal";
-import { getJson } from "./uploads";
+import { fileIcon, getJson } from "./uploads";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger
+} from "@/components/ui/alert-dialog";
+import { AspectRatio } from "@/components/ui/aspect-ratio";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatBytes } from "@/lib/bytes";
 import { formatMoney, formatPeriod } from "@/lib/price";
+import { cn } from "@/lib/utils";
 import type { Plan } from "@/lib/server/billing";
 import type { AccountView, SpaceView } from "@/lib/server/customer-spaces";
 
@@ -36,6 +56,8 @@ const describeLink: Record<string, string> = {
 export const previewDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" }) : "";
 const days = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
 
+const arrow = <ArrowRight aria-hidden="true" className="transition-transform duration-200 group-hover/button:translate-x-0.5" />;
+
 /**
  * The result screen of a free preview: the space is ready and private, and hosting publishes it or keeps it.
  * One button opens Checkout on pay as you go and returns here; the plans are one link away.
@@ -56,18 +78,48 @@ export function PublishGate({ space, plans, surface = "space" }: { space: SpaceV
       window.location.assign(result.url ?? `/account/spaces/${space.id}`);
     } catch (failure) { setError((failure as Error).message); setBusy(false); }
   }
-  return <section className="site-callout publish-gate" aria-labelledby="publish-gate-title">
-    <h2 id="publish-gate-title">Your preview is ready</h2>
-    <p>Only you can open it, until {previewDate(preview.until)} ({days(preview.daysLeft ?? 0)} left). Start hosting to make it public with a link you can share and an embed
-      for your own site, or to keep it after that date. Hosting also lets you build tours and scavenger hunts on it. It is the same space and the same link either way.</p>
-    {error && <p className="site-alert" role="alert">{error}</p>}
-    <div className="site-actions">
-      <button type="button" className="site-button site-button-accent" disabled={busy} onClick={() => void host()}>
-        {busy ? "Opening payment…" : price ? `Host it for ${price}` : "Start hosting"}<span aria-hidden="true">→</span></button>
-      <a className="site-link" href={`/account/plan?space=${space.id}`}>See all plans</a>
+  return <section className="mb-8 grid animate-rise gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-sm sm:p-6" aria-labelledby="publish-gate-title">
+    <div className="flex items-center gap-3">
+      <span className="grid size-9 shrink-0 animate-pop place-items-center rounded-full bg-primary text-primary-foreground [animation-delay:200ms]" aria-hidden="true"><Sparkles className="size-4" /></span>
+      <h2 id="publish-gate-title" className="text-lg font-semibold tracking-tight">Your preview is ready</h2>
     </div>
-    {price && <p className="site-hint">Pay as you go is billed for each space and you can cancel any time. You pay on Stripe's secure checkout page and come back here.</p>}
+    <p className="max-w-[72ch] text-sm leading-relaxed text-pretty text-muted-foreground">Only you can open it, until {previewDate(preview.until)} ({days(preview.daysLeft ?? 0)} left). Start hosting to make it public with a link you can share and an embed
+      for your own site, or to keep it after that date. Hosting also lets you build tours and scavenger hunts on it. It is the same space and the same link either way.</p>
+    {error && <Alert variant="destructive" className="animate-in fade-in slide-in-from-top-1"><CircleAlert aria-hidden="true" /><AlertDescription>{error}</AlertDescription></Alert>}
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" className="group/button" disabled={busy} onClick={() => void host()}>
+        {busy && <Spinner aria-hidden="true" />}{busy ? "Opening payment…" : price ? `Host it for ${price}` : "Start hosting"}{!busy && arrow}</Button>
+      <Button asChild variant="ghost"><a href={`/account/plan?space=${space.id}`}>See all plans</a></Button>
+    </div>
+    {price && <p className="text-xs text-muted-foreground">Pay as you go is billed for each space and you can cancel any time. You pay on Stripe's secure checkout page and come back here.</p>}
   </section>;
+}
+
+/** A card in the space page's side column. */
+function AsideCard({ title, children, delay = 0 }: { title: string; children: ReactNode; delay?: number }) {
+  return <Card className="animate-rise gap-3 py-5" style={{ animationDelay: `${delay}ms` }}>
+    <CardHeader className="px-5"><CardTitle><h3 className="text-sm">{title}</h3></CardTitle></CardHeader>
+    <CardContent className="grid gap-3 px-5 text-sm">{children}</CardContent>
+  </Card>;
+}
+
+/** Removing an uploaded file, after a confirmation. */
+function RemoveUpload({ name, onConfirm }: { name: string; onConfirm: () => void }) {
+  return <AlertDialog>
+    <AlertDialogTrigger asChild>
+      <Button type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive">Remove</Button>
+    </AlertDialogTrigger>
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle className="[overflow-wrap:anywhere]">Remove {name}?</AlertDialogTitle>
+        <AlertDialogDescription>The file is deleted from this space.</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Keep it</AlertDialogCancel>
+        <AlertDialogAction variant="destructive" onClick={onConfirm}>Remove</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
 }
 
 export default function SpaceManager({ space: initial, account, brand, plans = [], notice, fromCheckout = false }: { space: SpaceView; account: AccountView; brand: string; plans?: Plan[];
@@ -127,8 +179,8 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
     return () => { window.removeEventListener("dragenter", enter); window.removeEventListener("dragover", over); window.removeEventListener("drop", over); };
   }, [modal, openUploads]);
 
-  async function remove(id: string, name: string) {
-    if (!window.confirm(`Remove ${name}?`)) return;
+  // Confirmed in a dialog first.
+  async function remove(id: string) {
     setError("");
     try { await accountRequest(`/api/account/uploads/${id}`, undefined, "DELETE"); await refresh(); }
     catch (failure) { setError((failure as Error).message); }
@@ -139,19 +191,19 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
     try {
       const result = await accountRequest(`/api/account/spaces/${space.id}/submit`, { notes: notes.current?.value ?? "" });
       setSpace(result.space);
-      setMessage("Processing started.");
+      toast.success("Processing started.");
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
   async function patch(body: object, done: string) {
     setBusy(true); setError(""); setMessage("");
-    try { const result = await accountRequest(`/api/account/spaces/${space.id}`, body, "PATCH"); setSpace(result.space); setMessage(done); }
+    try { const result = await accountRequest(`/api/account/spaces/${space.id}`, body, "PATCH"); setSpace(result.space); toast.success(done); }
     catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
+  const spent = space.previewed && !space.hosted && space.job ? " Your free preview is used up, so deleting it does not give you another." : "";
+  // Confirmed in a dialog first.
   async function destroy() {
-    const spent = space.previewed && !space.hosted && space.job ? " Your free preview is used up, so deleting it does not give you another." : "";
-    if (!window.confirm(`Delete ${space.title}? It goes offline immediately, billing for it stops, and its uploaded files are deleted. This cannot be undone.${spent}`)) return;
     setBusy(true); setError("");
     try { await accountRequest(`/api/account/spaces/${space.id}`, undefined, "DELETE"); window.location.assign("/account"); }
     catch (failure) { setError((failure as Error).message); setBusy(false); }
@@ -181,115 +233,178 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
+  const visibility = space.scene?.public ? "public" : "private";
+  const runsHint = previewing && <FieldDescription>A free preview can be processed {preview!.runsLeft} more {preview!.runsLeft === 1 ? "time" : "times"}. Hosting lifts that.</FieldDescription>;
+  const notesField = (placeholder: string) => <Field>
+    <FieldLabel htmlFor="notes">Notes for processing <span className="font-normal text-muted-foreground">Optional</span></FieldLabel>
+    <Textarea ref={notes} id="notes" name="notes" maxLength={2000} rows={3} defaultValue={space.notes ?? ""} placeholder={placeholder} className="min-h-20 bg-background" />
+  </Field>;
 
-  return <div className="site"><div className="site-frame">
+  return <SiteShell>
     <SiteHeader brand={brand} nav={accountNav(account, "space")} account={account.email} signOut="account" />
-    <main className="site-main">
-      <a className="site-back" href="/account">← Your spaces</a>
-      <div className="site-title">
-        <div><h1>{space.title}</h1></div>
-        <StatusMark status={status} label={status === "offline" ? "Offline" : previewing && status === "private" ? "Private preview" : link && status === "draft" ? "Ready to process" : undefined} />
+    <SiteMain>
+      <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { label: space.title }]} title={space.title} className="mb-6"
+        actions={<StatusMark status={status} label={status === "offline" ? "Offline" : previewing && status === "private" ? "Private preview" : link && status === "draft" ? "Ready to process" : undefined} />} />
+      <div className="mb-8 animate-rise [animation-delay:60ms]">
+        <ol className="grid gap-2" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label="Progress">
+          {steps.map((step, index) => {
+            const done = index < current || (index === current && space.status === "ready");
+            const now = index === current && !done;
+            return <li key={step} className="grid min-w-0 gap-2" aria-current={index === current ? "step" : undefined}>
+              <span className="relative block h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                <span className={cn("absolute inset-0 origin-left rounded-full transition-transform duration-700 ease-out", done ? "bg-primary" : "bg-primary/60", done || now ? "scale-x-100" : "scale-x-0")} />
+                {now && waiting && <span className="absolute inset-y-0 left-0 w-1/3 animate-shimmer bg-linear-to-r from-transparent via-white/70 to-transparent" />}
+              </span>
+              <span className={cn("flex min-w-0 items-center gap-1.5 text-xs max-sm:sr-only", now ? "font-medium text-foreground" : "text-muted-foreground")}>
+                {done ? <Check aria-hidden="true" className="size-3.5 shrink-0 animate-pop text-success" /> : <span className="font-mono tabular-nums opacity-60" aria-hidden="true">{index + 1}</span>}
+                <span className="truncate">{step}</span>
+              </span>
+            </li>;
+          })}
+        </ol>
+        <p className="mt-2 text-xs text-muted-foreground sm:hidden" aria-hidden="true">Step {current + 1} of {steps.length}: <span className="font-medium text-foreground">{reached}</span></p>
       </div>
-      <ol className="site-steps" aria-label="Progress">{steps.map((step, index) => <li key={step}
-        className={index < current || (index === current && space.status === "ready") ? "done" : index === current ? "current" : ""}
-        aria-current={index === current ? "step" : undefined}>{step}</li>)}</ol>
-      <div className="site-feedback" aria-live="polite">
-        {message && <p className="site-note" role="status">{message}</p>}
-        {error && <p className="site-alert" role="alert">{error}</p>}
+      <div className="empty:hidden mb-6 grid gap-3" aria-live="polite">
+        {message && <Alert role="status" className="animate-in fade-in slide-in-from-top-1"><CircleCheck aria-hidden="true" className="text-success" /><AlertDescription className="text-foreground">{message}</AlertDescription></Alert>}
+        {error && <Alert variant="destructive" className="animate-in fade-in slide-in-from-top-1"><CircleAlert aria-hidden="true" /><AlertDescription>{error}</AlertDescription></Alert>}
       </div>
 
       {gate}
-      {lapsed && space.status !== "unpaid" && <div className="site-callout site-callout-action" role="status">
-        <p>{detail}</p>
-        <a className="site-button site-button-accent" href={`/account/plan?space=${space.id}`}>Start hosting<span aria-hidden="true">→</span></a>
-      </div>}
+      {lapsed && space.status !== "unpaid" && <Alert role="status" className="mb-8 border-amber-500/40 bg-amber-50/60">
+        <CircleAlert aria-hidden="true" className="text-amber-600" />
+        <AlertDescription className="flex flex-wrap items-center justify-between gap-3 text-foreground">
+          <p>{detail}</p>
+          <Button asChild size="sm" className="group/button"><a href={`/account/plan?space=${space.id}`}>Start hosting{arrow}</a></Button>
+        </AlertDescription>
+      </Alert>}
 
-      <div className="site-space">
-        <div className="site-space-main">
-          {space.scene && (usable || !space.previewed) && <section className="site-block" aria-labelledby="scene-heading">
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0">
+          {space.scene && (usable || !space.previewed) && <section className="mb-10 animate-rise [animation-delay:90ms]" aria-labelledby="scene-heading">
             <SectionHeader title={<span id="scene-heading">{previewing ? "Private preview" : "Space"}</span>} />
-            <a className="site-plate" href={space.scene.path} target="_blank" rel="noreferrer" onClick={() => { if (previewing) track("preview_opened", { from: "space_page" }); }}>
-              <img src={space.scene.thumbnail} alt="" width={960} height={640} />
-              <span className="site-plate-caption">{previewing ? "Open your preview" : "Open space"}<span aria-hidden="true">↗</span></span>
+            <a className="group relative block overflow-hidden rounded-xl border bg-muted shadow-xs outline-none transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              href={space.scene.path} target="_blank" rel="noreferrer" onClick={() => { if (previewing) track("preview_opened", { from: "space_page" }); }}>
+              <AspectRatio ratio={3 / 2}>
+                <img src={space.scene.thumbnail} alt="" width={960} height={640} className="size-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]" />
+              </AspectRatio>
+              <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-background/95 px-3 py-1.5 text-sm font-medium shadow-sm backdrop-blur-sm">
+                {previewing ? "Open your preview" : "Open space"}
+                <ArrowUpRight aria-hidden="true" className="size-4 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </span>
             </a>
           </section>}
 
-          {link ? <section className="site-block" aria-labelledby="files-heading">
+          {link ? <section className="animate-rise [animation-delay:120ms]" aria-labelledby="files-heading">
             <SectionHeader title={<span id="files-heading">Matterport space</span>} />
-            <p className="space-link"><a href={link.url} target="_blank" rel="noreferrer">{link.url}<span aria-hidden="true">↗</span></a></p>
-            {editable && <form className="site-form site-submit" onSubmit={submit}>
-              <div className="site-field"><label htmlFor="notes">Notes for processing <span className="site-optional">Optional</span></label>
-                <textarea className="site-input" ref={notes} id="notes" name="notes" maxLength={2000} rows={3} defaultValue={space.notes ?? ""} placeholder="Anything we should know about the space" /></div>
-              <div><button type="submit" className="site-button" disabled={busy}>{space.status === "ready" ? "Bring it over again" : "Start processing"}<span aria-hidden="true">→</span></button></div>
-              {previewing && <p className="site-hint">A free preview can be processed {preview!.runsLeft} more {preview!.runsLeft === 1 ? "time" : "times"}. Hosting lifts that.</p>}
+            <a href={link.url} target="_blank" rel="noreferrer"
+              className="group mb-6 flex items-center gap-3 rounded-xl border bg-card p-3 text-sm shadow-xs outline-none transition-colors hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50">
+              <span className="grid size-9 shrink-0 place-items-center rounded-md border bg-muted/50 text-muted-foreground" aria-hidden="true"><Link2 className="size-4" /></span>
+              <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{link.url}</span>
+              <ArrowUpRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </a>
+            {editable && <form className="grid max-w-2xl gap-4" onSubmit={submit}>
+              {notesField("Anything we should know about the space")}
+              <div><Button type="submit" className="group/button" disabled={busy}>{busy && <Spinner aria-hidden="true" />}{space.status === "ready" ? "Bring it over again" : "Start processing"}{!busy && arrow}</Button></div>
+              {runsHint}
             </form>}
           </section>
-          : <section className="site-block" aria-labelledby="files-heading">
-            <SectionHeader title={<span id="files-heading">Files</span>}>{space.uploads.length > 0 && <span className="site-count">{space.uploads.length}</span>}</SectionHeader>
-            {editable && <div className="space-files-add">
-              <button type="button" className="site-button" onClick={openUploads}>{uploading ? "Show the upload" : "Add files"}<span aria-hidden="true">+</span></button>
-              <p className="site-hint">Or drop files or a folder anywhere on this page. {previewing
+          : <section className="animate-rise [animation-delay:120ms]" aria-labelledby="files-heading">
+            <SectionHeader title={<span id="files-heading">Files</span>}>{space.uploads.length > 0 && <Badge variant="secondary" className="tabular-nums">{space.uploads.length}</Badge>}</SectionHeader>
+            {editable && <div className="mb-4 flex flex-col items-start gap-3 rounded-xl border border-dashed bg-muted/30 p-4 transition-colors hover:border-muted-foreground/40 sm:flex-row sm:items-center sm:gap-4 sm:p-5">
+              <span className="hidden size-10 shrink-0 place-items-center rounded-full border bg-background text-muted-foreground shadow-xs sm:grid" aria-hidden="true"><Upload className="size-4" /></span>
+              <Button type="button" onClick={openUploads} className="shrink-0">{uploading ? <Spinner aria-hidden="true" /> : <Plus aria-hidden="true" />}{uploading ? "Show the upload" : "Add files"}</Button>
+              <p className="text-sm text-pretty text-muted-foreground">Or drop files or a folder anywhere on this page. {previewing
                 ? `A free preview holds up to ${preview!.files} files and ${formatBytes(preview!.bytes)}.` : `Up to ${formatBytes(account.maxSpaceBytes)} per space.`}</p>
             </div>}
-            {space.uploads.length > 0 ? <ul className="site-files" aria-label="Uploaded files">{space.uploads.map(upload => <li key={upload.id}>
-              <span className="site-file-name">{upload.name}</span>
-              <span className="site-file-meta">{formatBytes(upload.size)}{upload.status === "uploading" ? ", incomplete" : ""}</span>
-              {(editable || upload.status === "uploading") && <button type="button" className="site-link" onClick={() => remove(upload.id, upload.name)}>Remove</button>}
-            </li>)}</ul> : !editable && <p className="site-hint">No files.</p>}
-            {editable && complete.length > 0 && !uploading && <form className="site-form site-submit" onSubmit={submit}>
-              <div className="site-field"><label htmlFor="notes">Notes for processing <span className="site-optional">Optional</span></label>
-                <textarea className="site-input" ref={notes} id="notes" name="notes" maxLength={2000} rows={3} defaultValue={space.notes ?? ""} placeholder="Capture device, what the space is, anything we should know" /></div>
-              <div><button type="submit" className="site-button" disabled={busy}>{space.status === "ready" ? "Reprocess with these files" : "Start processing"}<span aria-hidden="true">→</span></button></div>
-              {previewing && <p className="site-hint">A free preview can be processed {preview!.runsLeft} more {preview!.runsLeft === 1 ? "time" : "times"}. Hosting lifts that.</p>}
+            {space.uploads.length > 0 ? <ul className="mb-6 divide-y rounded-xl border bg-card shadow-xs" aria-label="Uploaded files">{space.uploads.map(upload => {
+              const Icon = fileIcon(upload.name);
+              return <li key={upload.id} className="flex items-center gap-3 px-3 py-2.5 text-sm animate-in fade-in sm:px-4">
+                <span className="grid size-9 shrink-0 place-items-center rounded-md border bg-muted/50 text-muted-foreground" aria-hidden="true"><Icon className="size-4" /></span>
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="font-medium [overflow-wrap:anywhere]">{upload.name}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">{formatBytes(upload.size)}{upload.status === "uploading" ? ", incomplete" : ""}</span>
+                </span>
+                {(editable || upload.status === "uploading") && <RemoveUpload name={upload.name} onConfirm={() => void remove(upload.id)} />}
+              </li>;
+            })}</ul> : !editable && <p className="text-sm text-muted-foreground">No files.</p>}
+            {editable && complete.length > 0 && !uploading && <form className="grid max-w-2xl gap-4" onSubmit={submit}>
+              {notesField("Capture device, what the space is, anything we should know")}
+              <div><Button type="submit" className="group/button" disabled={busy}>{busy && <Spinner aria-hidden="true" />}{space.status === "ready" ? "Reprocess with these files" : "Start processing"}{!busy && arrow}</Button></div>
+              {runsHint}
             </form>}
           </section>}
         </div>
 
-        <aside className="site-space-aside" aria-label="Details">
-          <div className="site-aside-block">
-            <h3>Status</h3>
-            <p>{detail}</p>
-            {waiting && space.job?.progress && <p className="site-progress" aria-live="polite"><span>Latest step</span>{space.job.progress}</p>}
-            {space.message && !waiting && <blockquote className="site-quote">{space.message}</blockquote>}
-            {space.status === "unpaid" && account.preview?.available && <button type="button" className="site-button site-button-accent site-button-block" disabled={busy}
-              onClick={() => void startPreview()}>Try it free first<span aria-hidden="true">→</span></button>}
-            {space.status === "unpaid" && <a className={`site-button site-button-block${account.preview?.available ? " site-button-secondary" : " site-button-accent"}`} href="/account/plan">Complete payment<span aria-hidden="true">→</span></a>}
-            {space.status === "unpaid" && account.preview?.available && <p className="site-hint">A free preview lets you upload now. Up to {account.preview.maxFiles} files and {formatBytes(account.preview.maxBytes)}, private to you, and you pay only to publish it or keep it past {days(account.preview.days)}.</p>}
-          </div>
-          {space.scene && <div className="site-aside-block">
-            <h3>Sharing</h3>
-            <div className="site-segmented" role="radiogroup" aria-label="Visibility">
-              {(["private", "public"] as const).map(value => <button key={value} type="button" role="radio" aria-checked={(space.scene!.public ? "public" : "private") === value}
-                disabled={busy || !space.hosted} onClick={() => { if ((space.scene!.public ? "public" : "private") !== value) void patch({ public: value === "public" }, value === "public" ? "Anyone with the link can now open this space." : "Only you can open this space now."); }}>
-                {value === "public" ? "Public" : "Private"}</button>)}
-            </div>
-            <p className="site-hint">{previewing ? "A free preview stays private. Public links and embeds come with hosting."
+        <aside className="grid gap-4 lg:sticky lg:top-20" aria-label="Details">
+          <AsideCard title="Status" delay={90}>
+            <p className="text-pretty text-muted-foreground">{detail}</p>
+            {waiting && space.job?.progress && <p className="grid gap-1 rounded-lg border bg-muted/40 p-3" aria-live="polite">
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner aria-hidden="true" className="size-3" />Latest step</span>
+              <span key={space.job.progress} className="animate-in fade-in slide-in-from-bottom-1">{space.job.progress}</span>
+            </p>}
+            {space.message && !waiting && <blockquote className="rounded-lg border-l-2 border-foreground/70 bg-muted/40 px-3 py-2 whitespace-pre-wrap">{space.message}</blockquote>}
+            {space.status === "unpaid" && account.preview?.available && <Button type="button" className="group/button w-full justify-between" disabled={busy}
+              onClick={() => void startPreview()}>Try it free first{arrow}</Button>}
+            {space.status === "unpaid" && <Button asChild variant={account.preview?.available ? "outline" : "default"} className="group/button w-full justify-between">
+              <a href="/account/plan">Complete payment{arrow}</a>
+            </Button>}
+            {space.status === "unpaid" && account.preview?.available && <p className="text-xs text-muted-foreground">A free preview lets you upload now. Up to {account.preview.maxFiles} files and {formatBytes(account.preview.maxBytes)}, private to you, and you pay only to publish it or keep it past {days(account.preview.days)}.</p>}
+          </AsideCard>
+          {space.scene && <AsideCard title="Sharing" delay={130}>
+            <ToggleGroup type="single" variant="outline" value={visibility} disabled={busy || !space.hosted} role="radiogroup" aria-label="Visibility" className="w-full"
+              onValueChange={value => { if (value && value !== visibility) void patch({ public: value === "public" }, value === "public" ? "Anyone with the link can now open this space." : "Only you can open this space now."); }}>
+              {(["private", "public"] as const).map(value => <ToggleGroupItem key={value} value={value}
+                className="flex-1 gap-1.5 transition-colors data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90 data-[state=on]:hover:text-primary-foreground">
+                {value === "public" ? <Globe aria-hidden="true" /> : <Lock aria-hidden="true" />}{value === "public" ? "Public" : "Private"}
+              </ToggleGroupItem>)}
+            </ToggleGroup>
+            <p className="text-xs text-muted-foreground">{previewing ? "A free preview stays private. Public links and embeds come with hosting."
               : space.scene.public ? "Anyone with the link can open it." : "Only you can open it while it is private."}</p>
-            {!previewing && <label className="site-check">
-              <input type="checkbox" checked={space.scene.builders} disabled={busy || !space.hosted}
-                onChange={event => void patch({ builders: event.target.checked }, event.target.checked
-                  ? space.scene!.public ? "Anyone who opens this space can now build on it." : "Others can build on this space once it is public."
-                  : "Only you can build on this space now. Tours others made on it are offline until you allow building again.")} />
-              Allow others to build on this space
-            </label>}
-            {!previewing && <p className="site-hint">{space.scene.builders && !space.scene.public ? "This starts once the space is public. "
+            {!previewing && <div className="flex items-start gap-2.5 pt-1">
+              <Checkbox id="builders" className="mt-0.5" checked={space.scene.builders} disabled={busy || !space.hosted}
+                onCheckedChange={value => {
+                  const checked = value === true;
+                  void patch({ builders: checked }, checked
+                    ? space.scene!.public ? "Anyone who opens this space can now build on it." : "Others can build on this space once it is public."
+                    : "Only you can build on this space now. Tours others made on it are offline until you allow building again.");
+                }} />
+              <Label htmlFor="builders" className="leading-snug">Allow others to build on this space</Label>
+            </div>}
+            {!previewing && <p className="text-xs text-muted-foreground">{space.scene.builders && !space.scene.public ? "This starts once the space is public. "
               : ""}People who open it can make their own guided tours and scavenger hunts on it, with their own effects, models and sound. Your space itself never changes.</p>}
-            {(usable || !space.previewed) && <a className="site-button site-button-secondary site-button-block" href={`/account/spaces/${space.id}/edit`}>Edit title and start view</a>}
-            {space.hosted && <a className="site-button site-button-secondary site-button-block" href={`/account/tours/new?scene=${space.scene.sceneId}`}>Make a tour or scavenger hunt</a>}
-          </div>}
-          <div className="site-aside-block">
-            <h3>Settings</h3>
-            {!space.scene && space.status !== "processing" && <form className="site-form" onSubmit={event => { event.preventDefault(); void patch({ title: new FormData(event.currentTarget).get("title") }, "Title saved."); }}>
-              <div className="site-field"><label htmlFor="title">Title</label><input className="site-input" id="title" name="title" defaultValue={space.title} key={space.title} required maxLength={200} /></div>
-              <div><button type="submit" className="site-button site-button-secondary" disabled={busy}>Save title</button></div>
+            {((usable || !space.previewed) || space.hosted) && <Separator className="my-1" />}
+            {(usable || !space.previewed) && <Button asChild variant="outline" className="w-full justify-start"><a href={`/account/spaces/${space.id}/edit`}><Pencil aria-hidden="true" />Edit title and start view</a></Button>}
+            {space.hosted && <Button asChild variant="outline" className="w-full justify-start"><a href={`/account/tours/new?scene=${space.scene.sceneId}`}><Route aria-hidden="true" />Make a tour or scavenger hunt</a></Button>}
+          </AsideCard>}
+          <AsideCard title="Settings" delay={170}>
+            {!space.scene && space.status !== "processing" && <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void patch({ title: new FormData(event.currentTarget).get("title") }, "Title saved."); }}>
+              <Field>
+                <FieldLabel htmlFor="title">Title</FieldLabel>
+                <Input id="title" name="title" defaultValue={space.title} key={space.title} required maxLength={200} />
+              </Field>
+              <div><Button type="submit" variant="outline" size="sm" disabled={busy}>Save title</Button></div>
             </form>}
-            <button type="button" className="site-link site-danger" disabled={busy} onClick={destroy}>Delete this space</button>
-          </div>
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button type="button" variant="ghost" className="-mx-2 w-fit text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy}><Trash2 aria-hidden="true" />Delete this space</Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle className="[overflow-wrap:anywhere]">Delete {space.title}?</AlertDialogTitle>
+                  <AlertDialogDescription>It goes offline immediately, billing for it stops, and its uploaded files are deleted. This cannot be undone.{spent}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep it</AlertDialogCancel>
+                  <AlertDialogAction variant="destructive" onClick={() => void destroy()}>Delete space</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </AsideCard>
         </aside>
       </div>
-    </main>
+    </SiteMain>
     <SiteFooter brand={brand} links={legalLinks} />
     <UploadModal open={modal} onClose={() => { setModal(false); void refresh(); }} uploads={uploads} batchKey={batch ? batchKey : null}
       onBatch={key => setBatchKey(key)} existing={space} maxBytes={previewing ? preview!.bytes : account.maxSpaceBytes} />
-  </div></div>;
+  </SiteShell>;
 }

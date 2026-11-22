@@ -5,7 +5,7 @@ import { isAdmin } from "@/lib/server/auth";
 import { siteBrand } from "@/lib/server/brand";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Admin sign in", robots: { index: false, follow: false } };
+export const metadata = { title: "Admin log in", robots: { index: false, follow: false } };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   if (!accessControlled()) notFound();

@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { ArrowRight, ArrowUpRight, Bot, CircleAlert, CreditCard, Eye, Info, MailWarning, Plus, Users } from "lucide-react";
 import { googleEvent, track } from "./Analytics";
 import { accountRequest } from "./AccountAuth";
 import SiteHeader from "./site/SiteHeader";
-import { ConstructionDrawing, SectionHeader, SiteFooter, StatusMark } from "./site/Chrome";
+import { ConstructionDrawing, SiteFooter, StatusMark } from "./site/Chrome";
+import { PageHeader, SiteMain, SiteShell } from "./site/Page";
 import UploadModal, { awaitingPaymentKey, batchActive, uploadsChannel, useUploadBatches, type Batch } from "./UploadModal";
 import { cheaperPlan, currentPlan, hostingActive, periodTotal } from "./PlanPicker";
 import { getJson } from "./uploads";
@@ -17,6 +19,16 @@ import { accountNav } from "@/lib/account-nav";
 import type { ProfileCard, SharedTour } from "@/lib/server/profiles";
 import type { Plan } from "@/lib/server/billing";
 import { formatMoney, formatPeriod } from "@/lib/price";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle, AlertDialogTrigger
+} from "@/components/ui/alert-dialog";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "@/components/ui/item";
+import { Progress } from "@/components/ui/progress";
+import { cn } from "@/lib/utils";
 
 export const legalLinks = [{ href: "/pricing", label: "Pricing" }, { href: "/terms", label: "Terms" }, { href: "/privacy", label: "Privacy" }];
 
@@ -44,6 +56,109 @@ export function spaceStatus(space: SpaceView) {
   if (space.status === "ready" && space.scene) return space.scene.public ? "public" : "private";
   return space.status;
 }
+
+/* ---- Pieces shared by the account pages (plan, team, profile) ---- */
+
+/**
+ * A notice that asks for something, with its button on the right (under it on phones). Without a `role` it is
+ * read in place; pass role="status" for one that appears after the page loads.
+ */
+export function Callout({ icon, children, action, tone = "default", role, className }:
+  { icon?: ReactNode; children: ReactNode; action?: ReactNode; tone?: "default" | "warning" | "brand"; role?: string; className?: string }) {
+  return <Alert role={role} className={cn("flex flex-col gap-3 px-4 py-3.5 shadow-xs animate-rise sm:flex-row sm:items-center sm:justify-between sm:gap-6",
+    tone === "warning" && "border-amber-500/40 bg-amber-50/70", tone === "brand" && "border-foreground/15 bg-muted/40", className)}>
+    <div className="flex min-w-0 items-start gap-3">
+      {icon && <span className={cn("mt-0.5 shrink-0 text-muted-foreground [&_svg]:size-4", tone === "warning" && "text-amber-600")} aria-hidden="true">{icon}</span>}
+      <div className="min-w-0 text-sm leading-relaxed text-pretty text-foreground [&_strong]:font-semibold">{children}</div>
+    </div>
+    {action && <div className="flex shrink-0 [&>*]:w-full sm:[&>*]:w-auto">{action}</div>}
+  </Alert>;
+}
+
+/** Messages after an action: a status line and an error, announced as they change. Empty, it takes no room. */
+export function Feedback({ message, error, className }: { message?: string; error?: string; className?: string }) {
+  return <div aria-live="polite" className={cn("grid gap-3 empty:hidden", (message || error) && "mb-6", className)}>
+    {message && <Alert role="status" className="animate-in fade-in slide-in-from-top-1 duration-200"><Info aria-hidden="true" /><AlertDescription className="text-foreground">{message}</AlertDescription></Alert>}
+    {error && <Alert variant="destructive" className="animate-in fade-in slide-in-from-top-1 duration-200"><CircleAlert aria-hidden="true" /><AlertDescription>{error}</AlertDescription></Alert>}
+  </div>;
+}
+
+/** A button that asks first, in a dialog, before doing something that can't be taken back. */
+export function ConfirmAction({ trigger, title, description, action, destructive = false, onConfirm }:
+  { trigger: ReactNode; title: ReactNode; description: ReactNode; action: string; destructive?: boolean; onConfirm: () => void }) {
+  return <AlertDialog>
+    <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription>{description}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Cancel</AlertDialogCancel>
+        <AlertDialogAction variant={destructive ? "destructive" : "default"} onClick={onConfirm}>{action}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
+}
+
+/** A section of an account page: its heading, a line under it and an action on the right. */
+export function Section({ id, title, description, action, children, className }:
+  { id: string; title: ReactNode; description?: ReactNode; action?: ReactNode; children?: ReactNode; className?: string }) {
+  return <section aria-labelledby={id} className={cn("mt-14", className)}>
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <div className="min-w-0 space-y-1">
+        <h2 id={id} className="text-2xl font-semibold tracking-tight">{title}</h2>
+        {description && <p className="max-w-2xl text-pretty text-muted-foreground">{description}</p>}
+      </div>
+      {action}
+    </div>
+    {children}
+  </section>;
+}
+
+/** Thumbnails of spaces and tours, in rows that fill the page. */
+export const tileGrid = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-x-5 gap-y-8";
+
+/** The 3:2 frame of a tile's picture; interactive frames lift on hover. */
+export const tileFrame = "relative block aspect-[3/2] w-full overflow-hidden rounded-xl border bg-muted p-0 text-left shadow-xs outline-none transition-[translate,box-shadow,border-color] duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50";
+export const tileLift = "hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-md";
+
+/** A space, tour or capture: its picture above, its title and a line or two under it. */
+export function Tile({ media, title, children, index = 0, className }: { media: ReactNode; title: ReactNode; children?: ReactNode; index?: number; className?: string }) {
+  return <article className={cn("group/tile min-w-0 animate-rise", className)} style={{ animationDelay: `${Math.min(index, 10) * 45}ms` }}>
+    {media}
+    <div className="grid gap-1 px-0.5 pt-3">
+      <h3 className="text-sm font-medium leading-snug break-words [&_a]:rounded-sm [&_a]:outline-none [&_a]:underline-offset-4 [&_a]:decoration-foreground/30 [&_a:hover]:underline [&_a:focus-visible]:ring-[3px] [&_a:focus-visible]:ring-ring/50">{title}</h3>
+      {children}
+    </div>
+  </article>;
+}
+
+/** A tile's thumbnail, which drifts in a little on hover. */
+export function TileImage({ src }: { src: string }) {
+  return <img src={src} alt="" loading="lazy" width={960} height={640} className="size-full object-cover transition-transform duration-500 ease-out group-hover/tile:scale-[1.03]" />;
+}
+
+/** The construction drawing on graph paper, for tiles without a picture yet. While an agent works a light passes over it. */
+export function TileArt({ working = false, strong = false, children }: { working?: boolean; strong?: boolean; children?: ReactNode }) {
+  return <span className="absolute inset-0 grid place-items-center bg-[linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-[size:16px_16px] bg-center" aria-hidden="true">
+    <ConstructionDrawing className={cn("h-[62%] w-auto transition-transform duration-500 group-hover/tile:scale-[1.04]", working || strong ? "opacity-80" : "opacity-45", working && "animate-pulse")} />
+    {working && <span className="absolute inset-y-0 left-0 w-2/5 animate-shimmer bg-gradient-to-r from-transparent via-background/80 to-transparent" />}
+    {children}
+  </span>;
+}
+
+/** A badge in the corner of a tile's picture. */
+export function TileBadge({ children }: { children: ReactNode }) {
+  return <span className="absolute top-2.5 left-2.5 max-w-[calc(100%-1.25rem)] [&>[data-slot=badge]]:bg-background/95 [&>[data-slot=badge]]:shadow-xs [&>[data-slot=badge]]:backdrop-blur">{children}</span>;
+}
+
+/** What a click on a tile's picture does ("Open space ↗"), shown on hover and focus. */
+export function TileHint({ children }: { children: ReactNode }) {
+  return <span className="absolute bottom-2.5 left-2.5 inline-flex translate-y-1 items-center gap-1 rounded-md bg-background/95 px-2.5 py-1 text-xs font-medium text-foreground opacity-0 shadow-sm backdrop-blur transition-all duration-200 group-focus-within/tile:translate-y-0 group-focus-within/tile:opacity-100 group-hover/tile:translate-y-0 group-hover/tile:opacity-100 [&_svg]:size-3.5">{children}</span>;
+}
+
+/* ---- The dashboard ---- */
 
 /**
  * The plan, the spaces it holds, its price and renewal date for subscribers, and a call to action
@@ -86,28 +201,30 @@ function BillingBar({ account, spaces, plans }: { account: AccountView; spaces: 
   const total = subscription && periodTotal(subscription);
   const better = active && covers === null && canManageBilling ? cheaperPlan(plans, hosted) : undefined;
   return <>
-    {alert && <div className="site-callout site-callout-action" role="status">
+    {alert && <Callout role="status" tone="warning" icon={<CreditCard />} className="mb-4"
+      action={action && (action[0] === "plan" ? <Button asChild className="group/button"><a href="/account/plan">{action[1]}<ArrowRight aria-hidden="true" className="transition-transform group-hover/button:translate-x-0.5" /></a></Button>
+        : action[0] === "team" ? <Button asChild variant="outline"><a href="/account/team">{action[1]}</a></Button>
+        : <Button type="button" disabled={busy} onClick={portal}>{busy ? "Opening…" : action[1]}</Button>)}>
       <p>{alert}</p>
-      {action && (action[0] === "plan" ? <a className="site-button site-button-accent" href="/account/plan">{action[1]}</a>
-        : action[0] === "team" ? <a className="site-button" href="/account/team">{action[1]}</a>
-        : <button type="button" className="site-button" disabled={busy} onClick={portal}>{busy ? "Opening…" : action[1]}</button>)}
-    </div>}
-    {!alert && active && subscription && <div className="spaces-billing">
-      <p><strong>{team ? `${team.name} · ${planName}` : planName}</strong>
-        <span>{covers === null ? `${hosted} ${hosted === 1 ? "space" : "spaces"}` : `${hosted} of ${covers} spaces`}</span>
-        {total && <span>{total}</span>}
+    </Callout>}
+    {!alert && active && subscription && <div className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-xl border bg-card px-4 py-2.5 text-sm shadow-xs animate-rise">
+      <p className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+        <strong className="inline-flex items-center gap-2 font-medium text-foreground"><span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />{team ? `${team.name} · ${planName}` : planName}</strong>
+        <span className="inline-flex items-center gap-2 tabular-nums">{covers === null ? `${hosted} ${hosted === 1 ? "space" : "spaces"}` : `${hosted} of ${covers} spaces`}
+          {covers !== null && covers > 0 && <Progress value={Math.min(100, hosted / covers * 100)} className="h-1.5 w-16" aria-hidden="true" />}</span>
+        {total && <span className="tabular-nums">{total}</span>}
         {team?.invoiced ? <span>Billed by invoice</span> : null}
         {subscription.periodEnd ? <span>{subscription.cancelAtPeriodEnd ? "Ends" : "Renews"} {formatDate(subscription.periodEnd)}</span> : null}
-        {better && <a className="spaces-billing-offer" href="/account/plan">{better.name} covers up to {better.spaces} spaces for {formatMoney(better.amount, better.currency)} {formatPeriod(better.interval, better.intervalCount)}</a>}</p>
-      <span className="spaces-billing-actions">
-        {team && <a className="site-link" href="/account/team">Team ({team.memberCount})</a>}
+        {better && <a className="font-medium text-foreground underline decoration-foreground/30 underline-offset-4 transition-colors hover:decoration-foreground" href="/account/plan">{better.name} covers up to {better.spaces} spaces for {formatMoney(better.amount, better.currency)} {formatPeriod(better.interval, better.intervalCount)}</a>}</p>
+      <span className="-mr-2 flex flex-wrap items-center">
+        {team && <Button asChild variant="ghost" size="sm"><a href="/account/team"><Users aria-hidden="true" />Team ({team.memberCount})</a></Button>}
         {canManageBilling && <>
-          <a className="site-link" href="/account/plan">Change plan</a>
-          <button type="button" className="site-link" disabled={busy} onClick={portal}>{busy ? "Opening…" : "Billing and invoices"}</button>
+          <Button asChild variant="ghost" size="sm"><a href="/account/plan">Change plan</a></Button>
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={portal}>{busy ? "Opening…" : "Billing and invoices"}</Button>
         </>}
       </span>
     </div>}
-    {error && <p className="site-alert" role="alert">{error}</p>}
+    <Feedback error={error} />
   </>;
 }
 
@@ -121,20 +238,14 @@ function PreviewBar({ spaces }: { spaces: SpaceView[] }) {
   const left = ready?.preview?.daysLeft ?? 0;
   useEffect(() => { if (ready) track("publish_gate_shown", { surface: "dashboard", left }); }, [ready?.id, left]); // eslint-disable-line react-hooks/exhaustive-deps -- once per preview
   const until = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" }) : "";
-  if (ready) return <div className="site-callout site-callout-action" role="status">
+  const go = (href: string, label: string) => <Button asChild className="group/button"><a href={href}>{label}<ArrowRight aria-hidden="true" className="transition-transform group-hover/button:translate-x-0.5" /></a></Button>;
+  if (ready) return <Callout role="status" tone="brand" icon={<Eye />} className="mb-4" action={go(`/account/spaces/${ready.id}`, "Publish or keep it")}>
     <p>Your preview of <strong>{ready.title}</strong> is ready. Only you can open it, until {until(ready.preview!.until)}. Start hosting to make it public or to keep it.</p>
-    <a className="site-button site-button-accent" href={`/account/spaces/${ready.id}`}>Publish or keep it<span aria-hidden="true">→</span></a>
-  </div>;
-  if (lapsed) return <div className="site-callout site-callout-action" role="status">
+  </Callout>;
+  if (lapsed) return <Callout role="status" tone="warning" icon={<Eye />} className="mb-4" action={go(`/account/plan?space=${lapsed.id}`, "Start hosting")}>
     <p><strong>{lapsed.title}</strong> is offline because its free preview ended. Start hosting to bring it back, with the same link.</p>
-    <a className="site-button site-button-accent" href={`/account/plan?space=${lapsed.id}`}>Start hosting<span aria-hidden="true">→</span></a>
-  </div>;
+  </Callout>;
   return null;
-}
-
-/** The drawing from the empty state, with a scan line passing over it while an agent works. */
-function Working() {
-  return <span className="space-art space-art-working" aria-hidden="true"><ConstructionDrawing /><i /></span>;
 }
 
 function batchLine(batch: Batch) {
@@ -151,7 +262,9 @@ function batchLine(batch: Batch) {
   return { tag: failed ? "Upload stopped" : "Uploading", line: `${formatBytes(sent)} of ${formatBytes(total)}`, percent };
 }
 
-function SpaceCard({ space, batch, onOpenBatch }: { space: SpaceView; batch?: Batch; onOpenBatch: (key: string) => void }) {
+const tileLine = "line-clamp-2 text-sm text-muted-foreground";
+
+function SpaceCard({ space, batch, onOpenBatch, index }: { space: SpaceView; batch?: Batch; onOpenBatch: (key: string) => void; index: number }) {
   const manage = `/account/spaces/${space.id}`;
   const status = spaceStatus(space);
   const files = space.uploads.filter(upload => upload.status === "complete");
@@ -159,17 +272,14 @@ function SpaceCard({ space, batch, onOpenBatch }: { space: SpaceView; batch?: Ba
 
   if (batch && batchActive(batch)) {
     const { tag, line, percent } = batchLine(batch);
-    return <article className="space-card space-card-uploading">
-      <button type="button" className="space-card-media" onClick={() => onOpenBatch(batch.key)} aria-label={`Show the upload for ${space.title}`}>
-        <span className="space-art space-art-upload" aria-hidden="true"><ConstructionDrawing /><b>{percent}%</b></span>
-        <span className="space-card-tag"><StatusMark status="processing" label={tag} /></span>
-        <span className="space-card-meter" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
-      </button>
-      <div className="space-card-body">
-        <h3><a href={manage}>{batch.title}</a></h3>
-        <p>{line}</p>
-      </div>
-    </article>;
+    return <Tile index={index} title={<a href={manage}>{batch.title}</a>} media={
+      <button type="button" className={cn(tileFrame, tileLift, "cursor-pointer")} onClick={() => onOpenBatch(batch.key)} aria-label={`Show the upload for ${space.title}`}>
+        <TileArt strong><b className="absolute right-4 bottom-3.5 text-3xl font-semibold tracking-tight tabular-nums text-foreground">{percent}%</b></TileArt>
+        <TileBadge><StatusMark status="processing" label={tag} /></TileBadge>
+        <Progress value={percent} className="absolute inset-x-0 bottom-0 h-1 rounded-none bg-foreground/10" aria-hidden="true" />
+      </button>}>
+      <p className={cn(tileLine, "tabular-nums")}>{line}</p>
+    </Tile>;
   }
 
   const working = space.status === "queued" || space.status === "processing";
@@ -188,61 +298,50 @@ function SpaceCard({ space, batch, onOpenBatch }: { space: SpaceView; batch?: Ba
     : previewing && space.status === "ready" ? "Private preview" : !space.hosted && space.preview?.expired ? "Preview ended" : undefined;
 
   const media = <>
-    {ready ? <img src={space.scene!.thumbnail} alt="" loading="lazy" width={960} height={640} />
-      : working ? <Working />
-      : <span className="space-art" aria-hidden="true"><ConstructionDrawing /></span>}
-    <span className="space-card-tag"><StatusMark status={status} label={tag} /></span>
-    {ready && <span className="space-card-open">Open space<span aria-hidden="true">↗</span></span>}
+    {ready ? <TileImage src={space.scene!.thumbnail} /> : <TileArt working={working} />}
+    <TileBadge><StatusMark status={status} label={tag} /></TileBadge>
+    {ready && <TileHint>Open space<ArrowUpRight aria-hidden="true" /></TileHint>}
   </>;
 
-  return <article className={`space-card space-card-${space.status}`}>
-    {ready ? <a className="space-card-media" href={space.scene!.path} target="_blank" rel="noreferrer" aria-label={`Open ${space.title}`}
+  return <Tile index={index} title={<a href={manage}>{space.title}</a>} media={ready
+    ? <a className={cn(tileFrame, tileLift)} href={space.scene!.path} target="_blank" rel="noreferrer" aria-label={`Open ${space.title}`}
       onClick={() => { if (previewing) track("preview_opened", { from: "card" }); }}>{media}</a>
-      : <a className="space-card-media" href={manage} aria-label={`Manage ${space.title}`} tabIndex={-1}>{media}</a>}
-    <div className="space-card-body">
-      <h3><a href={manage}>{space.title}</a></h3>
-      <p className={working ? "space-card-step" : undefined} aria-live={working ? "polite" : undefined}>{line}</p>
-    </div>
-  </article>;
+    : <a className={cn(tileFrame, tileLift)} href={manage} aria-label={`Manage ${space.title}`} tabIndex={-1}>{media}</a>}>
+    <p className={cn(tileLine, (working || space.status === "failed") && "text-foreground", space.status === "failed" && "text-destructive")} aria-live={working ? "polite" : undefined}>{line}</p>
+  </Tile>;
 }
 
-function TourCard({ tour, onDelete }: { tour: TourView; onDelete: (tour: TourView) => void }) {
+function TourCard({ tour, onDelete, index }: { tour: TourView; onDelete: (tour: TourView) => void; index: number }) {
   const hunt = tour.kind === "hunt";
   const count = tour.stops ? `${tour.stops} ${hunt ? (tour.stops === 1 ? "clue" : "clues") : (tour.stops === 1 ? "stop" : "stops")}` : "Not started yet";
   const media = <>
-    {tour.space ? <img src={tour.space.thumbnail} alt="" loading="lazy" width={960} height={640} /> : <span className="space-art" aria-hidden="true"><ConstructionDrawing /></span>}
-    <span className="space-card-tag"><StatusMark status={!tour.available ? "offline" : tour.public ? "public" : "private"} label={hunt ? "Scavenger hunt" : "Guided tour"} /></span>
-    {tour.available && <span className="space-card-open">Edit<span aria-hidden="true">→</span></span>}
+    {tour.space ? <TileImage src={tour.space.thumbnail} /> : <TileArt />}
+    <TileBadge><StatusMark status={!tour.available ? "offline" : tour.public ? "public" : "private"} label={hunt ? "Scavenger hunt" : "Guided tour"} /></TileBadge>
+    {tour.available && <TileHint>Edit<ArrowRight aria-hidden="true" /></TileHint>}
   </>;
-  return <article className="space-card">
-    {tour.available ? <a className="space-card-media" href={tour.editor} aria-label={`Edit ${tour.title}`}>{media}</a> : <span className="space-card-media">{media}</span>}
-    <div className="space-card-body">
-      <h3>{tour.available ? <a href={tour.editor}>{tour.title}</a> : tour.title}</h3>
-      <p>{!tour.available ? "Its space is no longer available." : `${count} in ${tour.space?.title}. ${tour.public ? "Anyone with the link can open it." : "Only you can open it."}`}</p>
-      <div className="tour-card-actions">
-        {tour.available && <a href={tour.path} target="_blank" rel="noreferrer">Open<span aria-hidden="true"> ↗</span></a>}
-        {!tour.available && <button type="button" className="site-link" onClick={() => onDelete(tour)}>Delete</button>}
-      </div>
+  return <Tile index={index} title={tour.available ? <a href={tour.editor}>{tour.title}</a> : tour.title}
+    media={tour.available ? <a className={cn(tileFrame, tileLift)} href={tour.editor} aria-label={`Edit ${tour.title}`}>{media}</a> : <span className={cn(tileFrame, "opacity-70 grayscale")}>{media}</span>}>
+    <p className={tileLine}>{!tour.available ? "Its space is no longer available." : `${count} in ${tour.space?.title}. ${tour.public ? "Anyone with the link can open it." : "Only you can open it."}`}</p>
+    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+      {tour.available && <a className="group/open inline-flex items-center gap-0.5 rounded-sm font-medium outline-none underline-offset-4 hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50" href={tour.path} target="_blank" rel="noreferrer">
+        Open<ArrowUpRight aria-hidden="true" className="size-3.5 transition-transform group-hover/open:translate-x-0.5 group-hover/open:-translate-y-0.5" /></a>}
+      {!tour.available && <ConfirmAction title={`Delete ${tour.title}?`} description="The tour and its link are removed. This can't be undone." action="Delete" destructive
+        onConfirm={() => onDelete(tour)}
+        trigger={<button type="button" className="rounded-sm font-medium text-destructive outline-none underline-offset-4 hover:underline focus-visible:ring-[3px] focus-visible:ring-destructive/30">Delete</button>} />}
     </div>
-  </article>;
+  </Tile>;
 }
 
 type FollowingTour = SharedTour & { by: ProfileCard };
 
 /** Tours lately shared by the people the customer follows. */
 function FollowingTours({ tours }: { tours: FollowingTour[] }) {
-  return <section className="tours following" aria-labelledby="following-title">
-    <div className="spaces-head tours-head"><div><h2 id="following-title">From people you follow</h2></div></div>
-    <div className="spaces-grid">{tours.map(tour => <article key={tour.id} className="space-card">
-      <a className="space-card-media" href={tour.path} aria-label={`Open ${tour.title}`}>
-        {tour.thumbnail ? <img src={tour.thumbnail} alt="" loading="lazy" width={960} height={640} /> : <span className="space-art" aria-hidden="true"><ConstructionDrawing /></span>}
-      </a>
-      <div className="space-card-body">
-        <h3><a href={tour.path}>{tour.title}</a></h3>
-        <p><a className="following-by" href={tour.by.path}>{tour.by.name}</a>{tour.space ? ` in ${tour.space}` : ""}</p>
-      </div>
-    </article>)}</div>
-  </section>;
+  return <Section id="following-title" title="From people you follow">
+    <div className={tileGrid}>{tours.map((tour, index) => <Tile key={tour.id} index={index} title={<a href={tour.path}>{tour.title}</a>}
+      media={<a className={cn(tileFrame, tileLift)} href={tour.path} aria-label={`Open ${tour.title}`}>{tour.thumbnail ? <TileImage src={tour.thumbnail} /> : <TileArt />}</a>}>
+      <p className={tileLine}><a className="font-medium text-foreground underline-offset-4 hover:underline" href={tour.by.path}>{tour.by.name}</a>{tour.space ? ` in ${tour.space}` : ""}</p>
+    </Tile>)}</div>
+  </Section>;
 }
 
 /** Guided tours and scavenger hunts the customer built on their spaces or on Spacery's. */
@@ -250,21 +349,15 @@ function Tours({ initial }: { initial: TourView[] }) {
   const [tours, setTours] = useState(initial);
   const [error, setError] = useState("");
   async function remove(tour: TourView) {
-    if (!window.confirm(`Delete ${tour.title}?`)) return;
     try { await accountRequest(`/api/account/tours/${tour.id}`, {}, "DELETE"); setTours(current => current.filter(item => item.id !== tour.id)); }
     catch (failure) { setError((failure as Error).message); }
   }
-  return <section className="tours" aria-labelledby="tours-title">
-    <div className="spaces-head tours-head">
-      <div>
-        <h2 id="tours-title">Tours and scavenger hunts</h2>
-        <p>Build a guided tour or a scavenger hunt on one of your spaces or on one of ours, then share its link.</p>
-      </div>
-      <a className="site-button site-button-secondary" href="/account/tours/new">Make a tour or hunt</a>
-    </div>
-    {error && <p className="site-alert" role="alert">{error}</p>}
-    {tours.length > 0 && <div className="spaces-grid">{tours.map(tour => <TourCard key={tour.id} tour={tour} onDelete={tour => void remove(tour)} />)}</div>}
-  </section>;
+  return <Section id="tours-title" title="Tours and scavenger hunts"
+    description="Build a guided tour or a scavenger hunt on one of your spaces or on one of ours, then share its link."
+    action={<Button asChild variant="outline" className="group/button"><a href="/account/tours/new"><Plus aria-hidden="true" className="transition-transform duration-300 group-hover/button:rotate-90" />Make a tour or hunt</a></Button>}>
+    <Feedback error={error} />
+    {tours.length > 0 && <div className={tileGrid}>{tours.map((tour, index) => <TourCard key={tour.id} index={index} tour={tour} onDelete={tour => void remove(tour)} />)}</div>}
+  </Section>;
 }
 
 /** Agents on the customer's own computers that can add spaces and upload for them, each of which can be unlinked. */
@@ -277,18 +370,31 @@ function LinkedAgents({ initial }: { initial: AgentToken[] }) {
     catch (failure) { setError((failure as Error).message); }
   }
   if (!agents.length) return null;
-  return <section className="linked-agents" aria-labelledby="linked-agents-title">
-    <SectionHeader title={<span id="linked-agents-title">Linked agents</span>} />
-    {error && <p className="site-alert" role="alert">{error}</p>}
-    <ul>{agents.map(agent => <li key={agent.id}>
-      <span><strong>{agent.client}</strong><small>{`Linked ${shortDate(agent.created)}${agent.used ? `, last used ${shortDate(agent.used)}` : ""}`}</small></span>
-      <button type="button" className="site-button site-button-secondary" onClick={() => unlink(agent.id)}>Unlink</button>
-    </li>)}</ul>
-  </section>;
+  return <Section id="linked-agents-title" title="Linked agents" className="mt-10">
+    <Feedback error={error} />
+    <Card className="gap-0 py-1">
+      <ItemGroup>{agents.map((agent, index) => <div key={agent.id} role="listitem" className="animate-rise" style={{ animationDelay: `${index * 40}ms` }}>
+        {index > 0 && <ItemSeparator />}
+        <Item className="rounded-none px-5 py-3.5">
+          <ItemMedia variant="icon"><Bot aria-hidden="true" /></ItemMedia>
+          <ItemContent className="min-w-0">
+            <ItemTitle className="wrap-anywhere"><strong className="font-medium">{agent.client}</strong></ItemTitle>
+            <ItemDescription>{`Linked ${shortDate(agent.created)}${agent.used ? `, last used ${shortDate(agent.used)}` : ""}`}</ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <ConfirmAction title={`Unlink ${agent.client}?`} description="It can no longer add spaces or upload files to your account. You can link it again from the agent." action="Unlink" destructive
+              onConfirm={() => void unlink(agent.id)} trigger={<Button type="button" variant="outline" size="sm">Unlink</Button>} />
+          </ItemActions>
+        </Item>
+      </div>)}</ItemGroup>
+    </Card>
+  </Section>;
 }
 
-export default function AccountDashboard({ account: initialAccount, spaces: initial, plans, notice, fromCheckout, brand, agents = [], tours = [], following = [] }:
-  { account: AccountView; spaces: SpaceView[]; plans: Plan[]; notice?: string; fromCheckout?: boolean; brand: string; agents?: AgentToken[]; tours?: TourView[]; following?: FollowingTour[] }) {
+export default function AccountDashboard({ account: initialAccount, spaces: initial, plans, notice, fromCheckout, openUpload = false, brand, agents = [], tours = [], following = [] }:
+  { account: AccountView; spaces: SpaceView[]; plans: Plan[]; notice?: string; fromCheckout?: boolean;
+    /** Arrived from "Upload a capture" on another page: the upload sheet opens at once. */ openUpload?: boolean;
+    brand: string; agents?: AgentToken[]; tours?: TourView[]; following?: FollowingTour[] }) {
   const [spaces, setSpaces] = useState(initial);
   const [account, setAccount] = useState(initialAccount);
   const [error, setError] = useState("");
@@ -361,6 +467,17 @@ export default function AccountDashboard({ account: initialAccount, spaces: init
     setModal(true);
   }, [blocked]);
 
+  // The header's "Upload a capture" opens the sheet here, and says why when the email is not confirmed yet.
+  const upload = useCallback(() => {
+    if (blocked) { setError("Confirm your email address first, then add your capture. The link is in your inbox, or in spam or junk."); return; }
+    openFresh();
+  }, [blocked, openFresh]);
+  useEffect(() => {
+    if (!openUpload) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    upload();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on arrival from "Upload a capture"
+
   // Files dragged anywhere over the page open the sheet to receive them.
   useEffect(() => {
     const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
@@ -394,64 +511,63 @@ export default function AccountDashboard({ account: initialAccount, spaces: init
   // A space that is still being created has no card yet.
   const pending = uploads.batches.filter(batch => !batch.spaceId && batchActive(batch));
 
-  return <div className="site"><div className="site-frame">
-    <SiteHeader brand={brand} nav={accountNav(account, "spaces")} account={account.email} signOut="account" />
-    <main className="site-main">
-      <ConnectAgents />
-      <div className="spaces-head">
-        <div>
-          <h1>Your spaces</h1>
-          <p>Drop a capture anywhere on this page and it becomes a space you can share.</p>
-        </div>
-        <button type="button" className="site-button site-button-accent spaces-add-button" onClick={openFresh} disabled={blocked}>
-          <span aria-hidden="true" className="spaces-plus" />Add a space
-        </button>
-      </div>
-      <div className="site-feedback" aria-live="polite">
-        {message && <p className="site-note" role="status">{message}</p>}
-        {error && <p className="site-alert" role="alert">{error}</p>}
-      </div>
-      {blocked && <div className="site-callout site-callout-action">
+  return <SiteShell>
+    <SiteHeader brand={brand} nav={accountNav(account, "spaces")} account={account.email} signOut="account" upload={upload} />
+    <SiteMain>
+      <PageHeader title="Your spaces" description="Drop a capture anywhere on this page and it becomes a space you can share." className="max-sm:[&>div:last-child]:w-full"
+        actions={<Button type="button" variant="brand" size="lg" className="group/button w-full sm:w-auto" onClick={openFresh} disabled={blocked}>
+          <Plus aria-hidden="true" className="transition-transform duration-300 group-hover/button:rotate-90" />Add a space
+        </Button>} />
+      <Feedback message={message} error={error} />
+      {blocked && <Callout tone="warning" icon={<MailWarning />} className="mb-4"
+        action={<Button type="button" variant="outline" onClick={resend}>Send a new link</Button>}>
         <p>Confirm your email address to add spaces. We sent a link to <strong>{account.email}</strong>. If it is not in your inbox, look in spam or junk.</p>
-        <button type="button" className="site-button site-button-secondary" onClick={resend}>Send a new link</button>
-      </div>}
-      {account.matchingTeam && <div className="site-callout site-callout-action">
+      </Callout>}
+      {account.matchingTeam && <Callout tone="brand" icon={<Users />} className="mb-4"
+        action={<Button asChild className="group/button"><a href={`/account/join/${account.matchingTeam.joinCode}`}>Join {account.matchingTeam.name}<ArrowRight aria-hidden="true" className="transition-transform group-hover/button:translate-x-0.5" /></a></Button>}>
         <p>Your <strong>@{account.matchingTeam.joinDomain}</strong> email address can join <strong>{account.matchingTeam.name}</strong>.</p>
-        <a className="site-button site-button-accent" href={`/account/join/${account.matchingTeam.joinCode}`}>Join {account.matchingTeam.name}<span aria-hidden="true">→</span></a>
-      </div>}
+      </Callout>}
       <BillingBar account={account} spaces={spaces} plans={plans} />
       <PreviewBar spaces={spaces} />
 
-      {spaces.length || pending.length ? <section aria-label="Spaces" className="spaces-grid">
-        <button type="button" className="space-add" onClick={openFresh} disabled={blocked}>
-          <span className="space-add-art" aria-hidden="true"><span className="spaces-plus" /></span>
-          <span className="space-add-title">Add a space</span>
-          <span className="space-add-hint">Drop files or a folder</span>
-        </button>
-        {pending.map(batch => <article key={batch.key} className="space-card space-card-uploading">
-          <button type="button" className="space-card-media" onClick={() => { setBatchKey(batch.key); setModal(true); }}>
-            <span className="space-art space-art-upload" aria-hidden="true"><ConstructionDrawing /></span>
-            <span className="space-card-tag"><StatusMark status="processing" label={batch.phase === "full" ? "Plan full" : "Setting up"} /></span>
-          </button>
-          <div className="space-card-body"><h3>{batch.title}</h3><p>{batch.phase === "full" ? "Change plans to add it" : "Creating the space"}</p></div>
-        </article>)}
-        {spaces.map(space => <SpaceCard key={space.id} space={space} batch={bySpace.get(space.id)} onOpenBatch={key => { setBatchKey(key); setModal(true); }} />)}
+      {spaces.length || pending.length ? <section aria-label="Spaces" className={cn(tileGrid, "mt-2")}>
+        <div className="min-w-0 animate-rise"><button type="button" onClick={openFresh} disabled={blocked}
+          className="group/add flex w-full min-w-0 items-center gap-4 rounded-xl border border-dashed p-4 text-left outline-none transition-[background-color,border-color] duration-200 hover:border-foreground/40 hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 sm:aspect-[3/2] sm:flex-col sm:justify-center sm:gap-2 sm:text-center">
+          <span className="grid size-12 shrink-0 place-items-center rounded-lg border bg-background shadow-xs transition-transform duration-200 group-hover/add:scale-105 group-active/add:scale-95 sm:mb-2" aria-hidden="true">
+            <Plus className="size-5 transition-transform duration-300 group-hover/add:rotate-90" />
+          </span>
+          <span className="grid gap-0.5">
+            <span className="text-sm font-medium">Add a space</span>
+            <span className="text-sm text-muted-foreground">Drop files or a folder</span>
+          </span>
+        </button></div>
+        {pending.map((batch, index) => <Tile key={batch.key} index={index + 1} title={batch.title} media={
+          <button type="button" className={cn(tileFrame, tileLift, "cursor-pointer")} onClick={() => { setBatchKey(batch.key); setModal(true); }}>
+            <TileArt working={batch.phase !== "full"} />
+            <TileBadge><StatusMark status="processing" label={batch.phase === "full" ? "Plan full" : "Setting up"} /></TileBadge>
+          </button>}>
+          <p className={tileLine}>{batch.phase === "full" ? "Change plans to add it" : "Creating the space"}</p>
+        </Tile>)}
+        {spaces.map((space, index) => <SpaceCard key={space.id} index={index + pending.length + 1} space={space} batch={bySpace.get(space.id)} onOpenBatch={key => { setBatchKey(key); setModal(true); }} />)}
       </section>
-      : <button type="button" className="spaces-empty" onClick={openFresh} disabled={blocked}>
-        <ConstructionDrawing />
-        <span className="spaces-empty-copy">
-          <strong>Add your first space</strong>
-          <span>Drop capture files or a whole folder anywhere on this page. The title comes from the file names, and an agent turns the files into a space you can share.{account.preview?.available ? " Your first one is a free private preview, so you see the result before you pay." : ""}</span>
-          <span className="site-button" aria-hidden="true">Add a space</span>
+      : <div className="mt-2 animate-rise"><button type="button" onClick={openFresh} disabled={blocked}
+        className="group/empty flex w-full flex-col items-center gap-6 rounded-xl border border-dashed bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-[size:18px_18px] p-6 text-center outline-none transition-[border-color,box-shadow] duration-200 hover:border-foreground/40 hover:shadow-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60 sm:p-10 md:flex-row md:gap-10 md:text-left">
+        <ConstructionDrawing className="w-44 shrink-0 transition-transform duration-500 ease-out group-hover/empty:scale-[1.03] group-hover/empty:-rotate-1 md:w-60" />
+        <span className="grid max-w-xl justify-items-center gap-3 md:justify-items-start">
+          <strong className="text-2xl font-semibold tracking-tight">Add your first space</strong>
+          <span className="leading-relaxed text-muted-foreground">Drop capture files or a whole folder anywhere on this page. The title comes from the file names, and an agent turns the files into a space you can share.{account.preview?.available ? " Your first one is a free private preview, so you see the result before you pay." : ""}</span>
+          <span className={cn(buttonVariants({ variant: "brand" }), "mt-2 group-hover/empty:bg-brand/90")} aria-hidden="true"><Plus className="transition-transform duration-300 group-hover/empty:rotate-90" />Add a space</span>
         </span>
-      </button>}
+      </button></div>}
       <Tours initial={tours} />
       {following.length > 0 && <FollowingTours tours={following} />}
+      <ConnectAgents />
       <LinkedAgents initial={agents} />
-    </main>
+    </SiteMain>
     <SiteFooter brand={brand} links={legalLinks} />
     <UploadModal open={modal} onClose={() => setModal(false)} uploads={uploads} batchKey={current ? batchKey : null}
       onBatch={key => setBatchKey(key)} maxBytes={account.maxSpaceBytes} priceHint={priceHint}
       billing={account.billing ? { plans, current: active ? plan?.id ?? null : null, spaces: account.spaceCount, brand, sourceUrl: account.sourceUrl, salesEmail: account.salesEmail } : undefined} />
-  </div></div>;
+  </SiteShell>;
 }
+

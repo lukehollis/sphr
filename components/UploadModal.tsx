@@ -1,18 +1,35 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, CloudUpload, CreditCard, FolderUp, Info, Link2, Pencil, RotateCw, Upload, WifiOff, X } from "lucide-react";
 import { accountRequest } from "./AccountAuth";
 import { reportError, track } from "./Analytics";
 import { ConstructionDrawing } from "./site/Chrome";
 import PlanPicker, { EnterpriseNote, OpenSourceNote } from "./PlanPicker";
 import { formatBytes } from "@/lib/bytes";
 import { formatMoney, formatPeriod } from "@/lib/price";
-import { fromList, getJson, keepCaptures, readDrop, titleFromFiles, uploadFile, type PickedFile, type Transfer } from "./uploads";
+import { fileIcon, fromList, getJson, keepCaptures, readDrop, titleFromFiles, uploadFile, type PickedFile, type Transfer } from "./uploads";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { FieldLegend, FieldSet } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Separator } from "@/components/ui/separator";
+import { Spinner } from "@/components/ui/spinner";
+import { cn } from "@/lib/utils";
 import type { Plan } from "@/lib/server/billing";
 import type { SpaceView } from "@/lib/server/customer-spaces";
 
 /*
- * Adding a space: a full-screen sheet that takes dropped files or folders. The space is
+ * Adding a space: a sheet (a dialog, full screen on phones) that takes dropped files or folders. The space is
  * created at once with a title taken from the file names. An account's first space is a
  * free private preview, so its files upload and are processed before any payment, and
  * payment publishes it or keeps it (the space's page asks once the result is ready). When
@@ -421,6 +438,7 @@ function timeLeft(seconds: number | null) {
   return `About ${hours} ${hours === 1 ? "hour" : "hours"} left`;
 }
 
+
 function Pickers({ onFiles, compact = false }: { onFiles: (files: PickedFile[]) => void; compact?: boolean }) {
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
@@ -428,9 +446,10 @@ function Pickers({ onFiles, compact = false }: { onFiles: (files: PickedFile[]) 
   // Phones and tablets ignore folder picking and would show the ordinary file picker under a misleading label.
   const [folders, setFolders] = useState(true);
   useEffect(() => setFolders(!/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)), []);
-  return <div className="upload-pickers">
-    <button type="button" className={`site-button${compact ? " site-button-secondary" : ""}`} onClick={() => files.current?.click()}>Upload files</button>
-    {folders && <button type="button" className="site-button site-button-secondary" onClick={() => folder.current?.click()}>Upload a folder</button>}
+  return <div className={cn("flex flex-wrap gap-2", compact ? "justify-start" : "justify-center max-sm:w-full max-sm:flex-col")}>
+    <Button type="button" variant={compact ? "outline" : "default"} size={compact ? "sm" : "default"} onClick={() => files.current?.click()}>
+      <Upload aria-hidden="true" />Upload files</Button>
+    {folders && <Button type="button" variant="outline" size={compact ? "sm" : "default"} onClick={() => folder.current?.click()}><FolderUp aria-hidden="true" />Upload a folder</Button>}
     <input ref={files} type="file" multiple hidden onChange={event => { take(event.target.files); event.target.value = ""; }} />
     <input ref={folder} type="file" multiple hidden {...{ webkitdirectory: "" }} onChange={event => { take(event.target.files); event.target.value = ""; }} />
   </div>;
@@ -457,22 +476,35 @@ function LinkForm({ onLink }: { onLink: (link: MatterportLink) => Promise<unknow
       setError((failure as Error).message);
     } finally { setBusy(false); }
   }
-  return <form className="upload-link" onSubmit={add}>
-    <label className="upload-link-label" htmlFor="matterport-link">Or bring over a Matterport space</label>
-    <p className="upload-drop-hint">Paste its link and we copy its 360 photos, where each was taken, the dollhouse and its tags. No E57 needed.</p>
-    <input id="matterport-link" className="site-input" type="text" inputMode="url" autoComplete="off" spellCheck={false} maxLength={2000}
-      placeholder="https://my.matterport.com/show/?m=…" value={value} onChange={event => setValue(event.target.value)} />
-    <label className="site-check"><input type="checkbox" checked={allowed} onChange={event => setAllowed(event.target.checked)} />
-      I own this space or have the owner&apos;s permission</label>
-    {error && <p className="site-alert" role="alert">{error}</p>}
-    <div><button type="submit" className="site-button" disabled={busy || !allowed || !value.trim()}>{busy ? "Checking the link…" : "Bring it over"}</button></div>
+  return <form className="grid gap-3" onSubmit={add}>
+    <div className="grid gap-1">
+      <Label htmlFor="matterport-link" className="text-base font-semibold">Or bring over a Matterport space</Label>
+      <p className="text-sm text-pretty text-muted-foreground">Paste its link and we copy its 360 photos, where each was taken, the dollhouse and its tags. No E57 needed.</p>
+    </div>
+    <InputGroup>
+      <InputGroupAddon><Link2 aria-hidden="true" /></InputGroupAddon>
+      <InputGroupInput id="matterport-link" type="text" inputMode="url" autoComplete="off" spellCheck={false} maxLength={2000}
+        placeholder="https://my.matterport.com/show/?m=…" value={value} onChange={event => setValue(event.target.value)} />
+    </InputGroup>
+    <div className="flex items-center gap-2.5">
+      <Checkbox id="matterport-permission" checked={allowed} onCheckedChange={checked => setAllowed(checked === true)} />
+      <Label htmlFor="matterport-permission" className="leading-snug font-normal">I own this space or have the owner&apos;s permission</Label>
+    </div>
+    {error && <Alert variant="destructive" className="animate-in fade-in slide-in-from-top-1"><CircleAlert aria-hidden="true" /><AlertDescription>{error}</AlertDescription></Alert>}
+    <div><Button type="submit" variant="secondary" className="max-sm:w-full" disabled={busy || !allowed || !value.trim()}>{busy ? <><Spinner aria-hidden="true" />Checking the link…</> : "Bring it over"}</Button></div>
   </form>;
 }
 
-function Meter({ value, label }: { value: number; label: string }) {
-  return <span className="upload-meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value)}>
-    <span style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
-  </span>;
+/** A progress bar that eases to each new value, with a shimmer running through it while bytes are moving. */
+function Meter({ value, label, active = false, className, indicator }: { value: number; label: string; active?: boolean; className?: string; indicator?: string }) {
+  const clamped = Math.max(0, Math.min(100, value || 0));
+  return <div className={cn("relative", className)}>
+    <Progress value={clamped} aria-label={label} aria-valuenow={Math.round(clamped)}
+      className={cn("h-1.5 bg-muted [&>[data-slot=progress-indicator]]:duration-500 [&>[data-slot=progress-indicator]]:ease-out", indicator)} />
+    {active && clamped > 0 && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 overflow-hidden rounded-full transition-[width] duration-500 ease-out" style={{ width: `${clamped}%` }}>
+      <span className="absolute inset-y-0 left-0 w-2/5 animate-shimmer bg-linear-to-r from-transparent via-white/60 to-transparent" />
+    </span>}
+  </div>;
 }
 
 /** How new spaces are paid for, shown when they are created. */
@@ -502,6 +534,7 @@ export default function UploadModal({ open, onClose, uploads, batchKey, onBatch,
   const [dragging, setDragging] = useState(false);
   const [reading, setReading] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
+  const previous = useRef<HTMLElement | null>(null);
   const batch = uploads.batches.find(item => item.key === batchKey);
   const close = useCallback(() => {
     track("upload_closed", { phase: batch?.phase ?? "empty", files: batch?.transfers.length ?? 0, paymentOpened: Boolean(batch?.checkoutOpened) });
@@ -518,36 +551,41 @@ export default function UploadModal({ open, onClose, uploads, batchKey, onBatch,
     if (batch && openPhases.includes(batch.phase)) uploads.addFiles(batch.key, usable);
     else onBatch(existing ? uploads.startExisting(existing, usable) : await uploads.startNew(usable));
   }, [batch, existing, onBatch, uploads]);
+  const latestReceive = useRef(receive);
+  latestReceive.current = receive;
 
-  function drop(event: DragEvent<HTMLElement>) {
-    event.preventDefault();
-    setDragging(false);
-    setReading(true);
-    readDrop(event.dataTransfer).then(receive).catch(failure => reportError("drop", failure)).finally(() => setReading(false));
-  }
+  // A Matterport space takes no files.
+  const canAdd = !batch || (!batch.link && openPhases.includes(batch.phase));
 
+  // The sheet takes files dropped anywhere while it is open, over the dialog or the page behind it.
   useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.focus();
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-      if (event.key !== "Tab" || !dialog.current) return;
-      // Keep keyboard focus inside the sheet.
-      const focusable = Array.from(dialog.current.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([type=file]):not([disabled])"));
-      if (!focusable.length) return;
-      const first = focusable[0], last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    if (!open || !canAdd) { setDragging(false); return; }
+    let depth = 0;
+    const hasFiles = (event: globalThis.DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const enter = (event: globalThis.DragEvent) => { if (hasFiles(event)) { depth++; setDragging(true); } };
+    const over = (event: globalThis.DragEvent) => { if (hasFiles(event)) { event.preventDefault(); setDragging(true); } };
+    const leave = (event: globalThis.DragEvent) => { if (hasFiles(event) && --depth <= 0) { depth = 0; setDragging(false); } };
+    const end = () => { depth = 0; setDragging(false); };
+    const drop = (event: globalThis.DragEvent) => {
+      if (!event.dataTransfer || !hasFiles(event)) return;
+      event.preventDefault();
+      end();
+      setReading(true);
+      readDrop(event.dataTransfer).then(files => latestReceive.current(files)).catch(failure => reportError("drop", failure)).finally(() => setReading(false));
     };
-    document.addEventListener("keydown", key);
-    document.documentElement.classList.add("upload-modal-open");
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", drop);
     return () => {
-      document.removeEventListener("keydown", key);
-      document.documentElement.classList.remove("upload-modal-open");
-      previous?.focus?.();
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragend", end);
+      window.removeEventListener("drop", drop);
     };
-  }, [open, close]);
+  }, [open, canAdd]);
 
   const transfers = batch?.transfers ?? [];
   const total = transfers.reduce((sum, item) => sum + item.size, 0);
@@ -556,73 +594,155 @@ export default function UploadModal({ open, onClose, uploads, batchKey, onBatch,
   const failed = transfers.filter(item => item.state === "failed");
   const uploadingNow = transfers.some(item => item.state === "uploading" || item.state === "retrying");
   const left = useRate(sent, total, uploadingNow);
-  if (!open) return null;
 
   const heading = existing ? `Add files to ${existing.title}` : batch?.phase === "processing" ? "Space added" : "Add a space";
-  // A Matterport space takes no files.
-  const canAdd = !batch || (!batch.link && openPhases.includes(batch.phase));
+  const closeLabel = batch && !batch.link && batchActive(batch) && batch.phase !== "payment" && batch.phase !== "full" ? "Close, keep uploading" : "Close";
 
-  return <div className={`upload-modal${dragging ? " upload-modal-over" : ""}`} role="dialog" aria-modal="true" aria-labelledby="upload-modal-title"
-    ref={dialog} tabIndex={-1}
-    onDragOver={event => { if (canAdd) { event.preventDefault(); setDragging(true); } }}
-    onDragLeave={event => { if (event.currentTarget === event.target) setDragging(false); }}
-    onDrop={event => { if (canAdd) drop(event); }}>
-    <div className="upload-modal-bar">
-      <h2 id="upload-modal-title">{heading}</h2>
-      <button type="button" className="upload-modal-close" onClick={close}>
-        {batch && !batch.link && batchActive(batch) && batch.phase !== "payment" && batch.phase !== "full" ? "Close, keep uploading" : "Close"}<span aria-hidden="true">✕</span>
-      </button>
-    </div>
-
-    {!batch ? <div className={`upload-drop${dragging ? " upload-drop-over" : ""}`}>
-      <ConstructionDrawing className="upload-drop-drawing" />
-      <p className="upload-drop-title">{reading ? "Reading your files…" : dragging ? "Drop to add them" : "Drop capture files or a folder here"}</p>
-      <Pickers onFiles={files => void receive(files)} />
-      <p className="upload-drop-hint">E57 and Matterport exports, Gaussian splats, 360 photos and video, point clouds and meshes, up to {formatBytes(maxBytes)} per space.
-        {existing ? "" : " The title comes from your file names."}</p>
-      {priceHint && <p className="upload-drop-hint">{priceHint}</p>}
-      {!existing && <LinkForm onLink={async link => onBatch(await uploads.startLink(link))} />}
-    </div>
-
-    : <div className="upload-batch">
-      <div className="upload-batch-main">
-        {!existing && <div className="upload-title">
-          <label htmlFor="upload-title">Title</label>
-          <input id="upload-title" className="upload-title-input" defaultValue={batch.title} key={batch.key} maxLength={200}
-            onBlur={event => { if (event.target.value.trim() && event.target.value.trim() !== batch.title) void uploads.rename(batch.key, event.target.value); }}
-            onKeyDown={event => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); }} />
-          <p className="site-hint">{batch.link ? "Taken from the Matterport space." : "Taken from your file names."} You can change it any time.</p>
-        </div>}
-
-        <Status batch={batch} uploads={uploads} total={total} sent={sent} done={done} failed={failed.length} left={left} onClose={close} existing={Boolean(existing)}
-          billing={billing} />
-
-        {batch.link && <ul className="upload-files" aria-label="Matterport space">
-          <li className="upload-file upload-file-done">
-            <span className="upload-file-name">{batch.link.url}</span>
-            <span className="upload-file-meta">{batch.link.sweeps ? `${batch.link.sweeps} scan points` : "Matterport space"}</span>
-          </li>
-        </ul>}
-
-        {transfers.length > 0 && <ul className="upload-files" aria-label="Files">
-          {transfers.map(item => <li key={item.key} className={`upload-file upload-file-${item.state}`}>
-            <span className="upload-file-name">{item.name}</span>
-            <span className="upload-file-meta">{item.state === "failed" ? item.error
-              : item.state === "done" ? formatBytes(item.size)
-              : item.state === "waiting" ? `${formatBytes(item.size)}, waiting`
-              : `${item.state === "retrying" ? "Reconnecting, " : ""}${Math.floor(item.sent / item.size * 100)}%`}</span>
-            <Meter value={item.sent / item.size * 100} label={`${item.name} upload progress`} />
-          </li>)}
-        </ul>}
+  return <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
+    <DialogContent ref={dialog} tabIndex={-1} showCloseButton={false} aria-describedby={undefined}
+      // The sheet itself takes focus, as before, so its title is read first; closing returns focus to where it was.
+      onOpenAutoFocus={event => { event.preventDefault(); previous.current = document.activeElement as HTMLElement | null; dialog.current?.focus(); }}
+      onCloseAutoFocus={event => { event.preventDefault(); previous.current?.focus?.(); }}
+      // Uploads and payment are not lost to a stray click beside the sheet; Escape and Close still close it.
+      onPointerDownOutside={event => event.preventDefault()}
+      className={cn("flex max-h-[min(920px,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 transition-[max-width] duration-300 ease-out sm:max-w-2xl",
+        batch && canAdd && "lg:max-w-5xl", batch && !canAdd && "lg:max-w-3xl",
+        "max-sm:top-0 max-sm:left-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0")}>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
+        <DialogTitle className="min-w-0 truncate text-base font-semibold tracking-tight">{heading}</DialogTitle>
+        <Button type="button" variant="ghost" size="sm" className="-mr-2 shrink-0 text-muted-foreground" onClick={close}>
+          <span className="max-sm:sr-only">{closeLabel}</span><X aria-hidden="true" /></Button>
       </div>
 
-      {canAdd && <div className={`upload-more${dragging ? " upload-more-over" : ""}`}>
-        <p><strong>Add more files</strong>Drop them anywhere on this sheet, or choose them.</p>
-        <Pickers compact onFiles={files => void receive(files)} />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {!batch ? <div className="grid gap-6 p-4 sm:p-6">
+          <div className={cn("flex flex-col items-center gap-5 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-all duration-200 ease-out sm:px-8 sm:py-10",
+            dragging ? "scale-[1.01] border-primary bg-accent shadow-sm ring-4 ring-primary/10" : "border-border bg-muted/30")}>
+            <div className={cn("relative transition-transform duration-300 ease-out", dragging && "-translate-y-1 scale-105")}>
+              <ConstructionDrawing className="w-32 sm:w-40" />
+              <span className={cn("absolute -right-1 bottom-1 grid size-10 place-items-center rounded-full border bg-background text-foreground shadow-sm transition-all duration-200",
+                dragging && "border-primary bg-primary text-primary-foreground")} aria-hidden="true">
+                {reading ? <Spinner className="size-4" /> : <CloudUpload className={cn("size-4", dragging && "animate-bounce")} />}
+              </span>
+            </div>
+            <p className="text-lg font-semibold tracking-tight text-balance sm:text-xl">{reading ? "Reading your files…" : dragging ? "Drop to add them" : "Drop capture files or a folder here"}</p>
+            <Pickers onFiles={files => void receive(files)} />
+            <p className="max-w-md text-sm text-pretty text-muted-foreground">E57 and Matterport exports, Gaussian splats, 360 photos and video, point clouds and meshes, up to {formatBytes(maxBytes)} per space.
+              {existing ? "" : " The title comes from your file names."}</p>
+            {priceHint && <p className="max-w-md text-sm text-pretty text-muted-foreground">{priceHint}</p>}
+          </div>
+          {!existing && <>
+            <Separator />
+            <LinkForm onLink={async link => onBatch(await uploads.startLink(link))} />
+          </>}
+        </div>
+
+        : <div className={cn("grid items-start gap-6 p-4 sm:p-6", canAdd && "lg:grid-cols-[minmax(0,1fr)_280px]")}>
+          <div className="grid min-w-0 gap-5">
+            {!existing && <div className="grid gap-1">
+              <Label htmlFor="upload-title" className="text-xs font-medium text-muted-foreground">Title</Label>
+              <Input id="upload-title" defaultValue={batch.title} key={batch.key} maxLength={200}
+                className="h-auto rounded-none border-0 border-b border-transparent px-0 py-1 text-2xl font-semibold tracking-tight shadow-none transition-colors hover:border-border focus-visible:border-foreground focus-visible:ring-0 md:text-3xl"
+                onBlur={event => { if (event.target.value.trim() && event.target.value.trim() !== batch.title) void uploads.rename(batch.key, event.target.value); }}
+                onKeyDown={event => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); }} />
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Pencil aria-hidden="true" className="size-3" />{batch.link ? "Taken from the Matterport space." : "Taken from your file names."} You can change it any time.</p>
+            </div>}
+
+            <Status batch={batch} uploads={uploads} total={total} sent={sent} done={done} failed={failed.length} left={left} onClose={close} existing={Boolean(existing)}
+              billing={billing} />
+
+            {batch.link && <ul className="overflow-hidden rounded-xl border" aria-label="Matterport space">
+              <li className="flex items-center gap-3 px-3 py-3 text-sm sm:px-4">
+                <span className="grid size-9 shrink-0 place-items-center rounded-md border bg-muted/50 text-muted-foreground" aria-hidden="true"><Link2 className="size-4" /></span>
+                <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{batch.link.url}</span>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{batch.link.sweeps ? `${batch.link.sweeps} scan points` : "Matterport space"}</span>
+              </li>
+            </ul>}
+
+            {transfers.length > 0 && <ul className="divide-y overflow-hidden rounded-xl border" aria-label="Files">
+              {transfers.map(item => {
+                const Icon = fileIcon(item.name);
+                const settled = item.state === "done" || item.state === "failed";
+                return <li key={item.key} className="grid gap-2.5 px-3 py-3 animate-in fade-in slide-in-from-bottom-1 duration-300 sm:px-4" data-state={item.state}>
+                  <div className="flex items-start gap-3">
+                    <span className={cn("grid size-9 shrink-0 place-items-center rounded-md border bg-muted/50 text-muted-foreground transition-colors duration-300",
+                      item.state === "done" && "border-success/30 bg-success/10 text-success", item.state === "failed" && "border-destructive/30 bg-destructive/10 text-destructive")} aria-hidden="true">
+                      {item.state === "done" ? <Check className="size-4 animate-pop" /> : item.state === "failed" ? <CircleAlert className="size-4 animate-pop" />
+                        : item.state === "retrying" ? <WifiOff className="size-4 animate-pulse" /> : <Icon className="size-4" />}
+                    </span>
+                    <span className="grid min-w-0 flex-1 gap-0.5 pt-0.5">
+                      <span className="text-sm font-medium [overflow-wrap:anywhere]">{item.name}</span>
+                      <span className={cn("text-xs tabular-nums", item.state === "failed" ? "text-destructive" : "text-muted-foreground")}>{item.state === "failed" ? item.error
+                        : item.state === "done" ? formatBytes(item.size)
+                        : item.state === "waiting" ? `${formatBytes(item.size)}, waiting`
+                        : `${item.state === "retrying" ? "Reconnecting, " : ""}${Math.floor(item.sent / item.size * 100)}%`}</span>
+                    </span>
+                  </div>
+                  <Meter value={item.sent / item.size * 100} label={`${item.name} upload progress`} active={item.state === "uploading"}
+                    className={cn("transition-opacity duration-300", item.state === "waiting" && "opacity-50", settled && "opacity-70")}
+                    indicator={item.state === "failed" ? "[&>[data-slot=progress-indicator]]:bg-destructive" : item.state === "done" ? "[&>[data-slot=progress-indicator]]:bg-success" : undefined} />
+                </li>;
+              })}
+            </ul>}
+          </div>
+
+          {canAdd && <aside className="lg:sticky lg:top-0">
+            <div className={cn("grid gap-3 rounded-xl border-2 border-dashed p-4 transition-all duration-200 ease-out",
+              dragging ? "scale-[1.02] border-primary bg-accent ring-4 ring-primary/10" : "bg-muted/20")}>
+              <span className={cn("grid size-9 place-items-center rounded-full border bg-background text-muted-foreground shadow-xs transition-all duration-200",
+                dragging && "-translate-y-0.5 border-primary bg-primary text-primary-foreground")} aria-hidden="true"><Upload className="size-4" /></span>
+              <p className="text-sm text-muted-foreground"><strong className="mb-0.5 block font-semibold text-foreground">Add more files</strong>Drop them anywhere on this sheet, or choose them.</p>
+              <Pickers compact onFiles={files => void receive(files)} />
+            </div>
+          </aside>}
+        </div>}
+      </div>
+
+      {batch && canAdd && dragging && <div aria-hidden="true"
+        className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-xl border-2 border-dashed border-primary bg-background/85 backdrop-blur-sm animate-in fade-in zoom-in-[0.98] duration-150">
+        <div className="flex flex-col items-center gap-3">
+          <span className="grid size-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-md"><CloudUpload className="size-5 animate-bounce" /></span>
+          <p className="text-lg font-semibold tracking-tight">Drop to add them</p>
+        </div>
       </div>}
-    </div>}
+    </DialogContent>
+  </Dialog>;
+}
+
+/** Cancelling before the space is paid for or created, after a confirmation. */
+function ConfirmCancel({ onConfirm, text }: { onConfirm: () => void; text: string }) {
+  return <AlertDialog>
+    <AlertDialogTrigger asChild><Button type="button" variant="ghost">Cancel</Button></AlertDialogTrigger>
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Cancel this space?</AlertDialogTitle>
+        <AlertDialogDescription>{text}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>Keep going</AlertDialogCancel>
+        <AlertDialogAction variant="destructive" onClick={onConfirm}>Cancel the space</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
+}
+
+/** The sheet's status block: an icon, a heading and what comes next. It eases in each time the step changes. */
+function Panel({ icon, title, tone = "default", wide = false, children }: { icon: ReactNode; title: string; tone?: "default" | "done" | "error"; wide?: boolean; children: ReactNode }) {
+  return <div className={cn("grid gap-3 rounded-xl border p-4 animate-in fade-in slide-in-from-bottom-1 duration-300 sm:p-5", wide && "gap-4",
+    tone === "done" ? "border-success/30 bg-success/5" : tone === "error" ? "border-destructive/30 bg-destructive/5" : "bg-muted/30")}>
+    <div className="flex items-center gap-3">
+      <span className={cn("grid size-8 shrink-0 place-items-center rounded-full border bg-background shadow-xs [&_svg]:size-4",
+        tone === "done" && "border-success/30 text-success", tone === "error" && "border-destructive/30 text-destructive")} aria-hidden="true">{icon}</span>
+      <h3 className="text-base font-semibold tracking-tight">{title}</h3>
+    </div>
+    {children}
   </div>;
 }
+
+const statusText = "text-sm text-pretty text-muted-foreground tabular-nums";
+const hint = "text-xs text-pretty text-muted-foreground";
+const actions = "flex flex-wrap items-center gap-2";
+const arrow = <ArrowRight aria-hidden="true" className="transition-transform duration-200 group-hover/button:translate-x-0.5" />;
 
 /** A new space the current plan has no room for: the files wait while the customer picks a plan with room. */
 function PlanFull({ batch, uploads, billing }: { batch: Batch; uploads: Uploads; billing?: PlanChoice }) {
@@ -635,20 +755,19 @@ function PlanFull({ batch, uploads, billing }: { batch: Batch; uploads: Uploads;
   const selected = choice ?? fits[0]?.id ?? null;
   const target = plans.find(plan => plan.id === selected);
   const current = plans.find(plan => plan.id === billing?.current);
-  return <div className="upload-status upload-status-action upload-status-plans">
-    <h3>Your plan is full</h3>
-    <p>{current?.spaces ? `${current.name} covers ${current.spaces} spaces and all of them are in use.` : batch.error}
+  return <Panel icon={<CircleAlert className="text-amber-600" />} title="Your plan is full" wide>
+    <p className={statusText}>{current?.spaces ? `${current.name} covers ${current.spaces} spaces and all of them are in use.` : batch.error}
       {" "}Pick a plan with room and your files upload right after.</p>
     {plans.length > 0 && <PlanPicker plans={plans} selected={selected} needed={needed} current={billing?.current} name={`switch-${batch.key}`}
       label="Plans with room" disabled={batch.preparing} onSelect={id => { if (id !== billing?.current) setChoice(id); }} />}
-    <div className="site-actions">
-      {target && <button type="button" className="site-button" disabled={batch.preparing}
-        onClick={() => void uploads.switchPlan(batch.key, target.id)}>{batch.preparing ? "Changing plans…" : `Switch to ${target.spaces === null ? "pay as you go" : target.name}`}
-        <span aria-hidden="true">→</span></button>}
-      <button type="button" className="site-link" onClick={() => void uploads.cancel(batch.key)}>Cancel</button>
+    <div className={actions}>
+      {target && <Button type="button" className="group/button" disabled={batch.preparing}
+        onClick={() => void uploads.switchPlan(batch.key, target.id)}>{batch.preparing && <Spinner aria-hidden="true" />}{batch.preparing ? "Changing plans…" : `Switch to ${target.spaces === null ? "pay as you go" : target.name}`}
+        {!batch.preparing && arrow}</Button>}
+      <ConfirmCancel text="The files you chose won't upload." onConfirm={() => void uploads.cancel(batch.key)} />
     </div>
-    <p className="site-hint">The change applies now, and your next invoice is prorated for the rest of this period.</p>
-  </div>;
+    <p className={hint}>The change applies now, and your next invoice is prorated for the rest of this period.</p>
+  </Panel>;
 }
 
 const outputOptions: { value: Output; name: string; text: string; example: string }[] = [
@@ -659,21 +778,23 @@ const outputOptions: { value: Output; name: string; text: string; example: strin
 /** Whether the capture becomes a 3D Gaussian splat or a tour of 360 panoramas, each shown by a looping example. */
 function OutputChoice({ batch, uploads }: { batch: Batch; uploads: Uploads }) {
   const chosen = batch.output ?? defaultOutput(batch);
-  return <fieldset className="output-picker">
-    <legend>Build as</legend>
-    <div className="output-options">
-      {outputOptions.map(option => <label key={option.value} className={`output-option${chosen === option.value ? " output-option-selected" : ""}`}>
-        <input type="radio" name={`output-${batch.key}`} value={option.value} checked={chosen === option.value}
-          onChange={() => uploads.chooseOutput(batch.key, option.value)} />
-        <picture>
-          <source srcSet={`${option.example}.jpg`} media="(prefers-reduced-motion: reduce)" />
-          <img src={`${option.example}.gif`} alt="" width={240} height={150} loading="lazy" />
-        </picture>
-        <span className="output-option-name"><i aria-hidden="true" />{option.name}</span>
-        <span className="output-option-text">{option.text}</span>
-      </label>)}
-    </div>
-  </fieldset>;
+  return <FieldSet className="mt-1 min-w-0 gap-2">
+    <FieldLegend variant="label" className="mb-1 text-foreground">Build as</FieldLegend>
+    <RadioGroup value={chosen} onValueChange={value => uploads.chooseOutput(batch.key, value as Output)} className="grid grid-cols-2 gap-2 sm:gap-3">
+      {outputOptions.map(option => {
+        const id = `output-${batch.key}-${option.value}`;
+        return <label key={option.value} htmlFor={id} className={cn("group/option grid min-w-0 cursor-pointer content-start gap-2 rounded-lg border bg-background p-2 pb-3 transition-all duration-200 hover:bg-accent/40 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50",
+          chosen === option.value && "border-primary ring-1 ring-primary")}>
+          <picture className="block overflow-hidden rounded-md bg-muted">
+            <source srcSet={`${option.example}.jpg`} media="(prefers-reduced-motion: reduce)" />
+            <img src={`${option.example}.gif`} alt="" width={240} height={150} loading="lazy" className="aspect-[8/5] w-full object-cover transition-transform duration-500 ease-out group-hover/option:scale-[1.03]" />
+          </picture>
+          <span className="flex items-center gap-2 px-1 text-sm font-medium"><RadioGroupItem id={id} value={option.value} />{option.name}</span>
+          <span className="px-1 text-xs leading-snug text-muted-foreground">{option.text}</span>
+        </label>;
+      })}
+    </RadioGroup>
+  </FieldSet>;
 }
 
 function Status({ batch, uploads, total, sent, done, failed, left, onClose, existing, billing }: {
@@ -687,81 +808,85 @@ function Status({ batch, uploads, total, sent, done, failed, left, onClose, exis
   // What the space is made from, in a few words.
   const what = batch.link ? `Matterport space${batch.link.sweeps ? `, ${batch.link.sweeps} scan points` : ""}` : `${files}, ${formatBytes(total)}`;
   const after = batch.link ? "Processing starts here" : "Your files start uploading here";
-  if (batch.phase === "creating") return <div className="upload-status"><h3>Setting up the space</h3><p>{what}</p></div>;
+  if (batch.phase === "creating") return <Panel key="creating" icon={<Spinner />} title="Setting up the space"><p className={statusText}>{what}</p></Panel>;
 
   if (batch.phase === "payment") {
     const plans = billing?.plans ?? [];
     const plan = plans.find(item => item.id === batch.plan) ?? plans[0];
     const price = plan && `${formatMoney(plan.amount, plan.currency)} ${formatPeriod(plan.interval, plan.intervalCount)}`;
-    return <div className="upload-status upload-status-action upload-status-plans">
-      <h3>{batch.checkoutOpened ? "Waiting for payment" : "Start hosting"}</h3>
-      {plan && <p>{plan.spaces === null ? `You're on pay as you go, so each space you upload adds ${price}.${plans.length > 1 ? " A plan covers a set number of spaces for one price." : ""}`
+    return <Panel key="payment" icon={batch.checkoutOpened ? <Spinner /> : <CreditCard />} title={batch.checkoutOpened ? "Waiting for payment" : "Start hosting"} wide>
+      {plan && <p className={statusText}>{plan.spaces === null ? `You're on pay as you go, so each space you upload adds ${price}.${plans.length > 1 ? " A plan covers a set number of spaces for one price." : ""}`
         : `${plan.name} covers up to ${plan.spaces} spaces for ${price}.`}</p>}
-      {batch.note && <p className="site-note" role="status">{batch.note}</p>}
+      {batch.note && <Alert role="status"><Info aria-hidden="true" /><AlertDescription className="text-foreground">{batch.note}</AlertDescription></Alert>}
       {plans.length > 1 && <PlanPicker plans={plans} selected={plan?.id ?? null} needed={billing?.spaces || 1} name={`plan-${batch.key}`}
         label="How you pay" disabled={batch.preparing} onSelect={id => void uploads.choosePlan(batch.key, id)} />}
       {billing && <EnterpriseNote email={billing.salesEmail} />}
       {billing && <OpenSourceNote brand={billing.brand} sourceUrl={billing.sourceUrl} />}
-      {batch.error && <p className="site-alert" role="alert">{batch.error}</p>}
-      <div className="site-actions">
-        {batch.preparing ? <button type="button" className="site-button site-button-accent" disabled>Preparing payment…</button>
-          : batch.checkoutUrl ? <a className="site-button site-button-accent" href={batch.checkoutUrl} target="_blank" rel="noopener" onClick={() => uploads.markCheckoutOpened(batch.key)}>
-            {batch.checkoutOpened ? "Open payment again" : "Continue to payment"}<span aria-hidden="true">↗</span></a>
-          : <button type="button" className="site-button site-button-accent" onClick={() => void uploads.choosePlan(batch.key, plan?.id ?? "")}>Try payment again</button>}
-        <button type="button" className="site-link" onClick={() => void uploads.cancel(batch.key)}>Cancel</button>
+      {batch.error && <Alert variant="destructive"><CircleAlert aria-hidden="true" /><AlertDescription>{batch.error}</AlertDescription></Alert>}
+      <div className={actions}>
+        {batch.preparing ? <Button type="button" disabled><Spinner aria-hidden="true" />Preparing payment…</Button>
+          : batch.checkoutUrl ? <Button asChild className="group/button"><a href={batch.checkoutUrl} target="_blank" rel="noopener" onClick={() => uploads.markCheckoutOpened(batch.key)}>
+            {batch.checkoutOpened ? "Open payment again" : "Continue to payment"}<ArrowUpRight aria-hidden="true" className="transition-transform duration-200 group-hover/button:translate-x-0.5 group-hover/button:-translate-y-0.5" /></a></Button>
+          : <Button type="button" onClick={() => void uploads.choosePlan(batch.key, plan?.id ?? "")}><RotateCw aria-hidden="true" />Try payment again</Button>}
+        <ConfirmCancel text="The space you started is removed, and nothing is uploaded or charged." onConfirm={() => void uploads.cancel(batch.key)} />
       </div>
-      <p className="site-hint">{batch.checkoutOpened ? `Finish paying in the other tab. ${after} as soon as payment goes through.`
+      <p className={hint}>{batch.checkoutOpened ? `Finish paying in the other tab. ${after} as soon as payment goes through.`
         : `Payment opens in a new tab. ${after} as soon as it goes through.`}</p>
-    </div>;
+    </Panel>;
   }
 
-  if (batch.phase === "full") return <PlanFull batch={batch} uploads={uploads} billing={billing} />;
+  if (batch.phase === "full") return <PlanFull key="full" batch={batch} uploads={uploads} billing={billing} />;
 
-  if (batch.phase === "uploading" && !count) return <div className="upload-status"><h3>Add your files</h3><p>Drop them on this sheet or choose them below.</p></div>;
+  if (batch.phase === "uploading" && !count) return <Panel key="empty" icon={<Upload />} title="Add your files"><p className={statusText}>Drop them on this sheet or choose them below.</p></Panel>;
 
-  if (batch.phase === "uploading") return <div className="upload-status">
-    <h3>{failed ? `${failed} ${failed === 1 ? "file" : "files"} did not upload` : `Uploading ${files}`}</h3>
-    <p>{formatBytes(sent)} of {formatBytes(total)}{left !== null && !failed ? `. ${timeLeft(left)}` : ""}</p>
-    <Meter value={total ? sent / total * 100 : 0} label="Upload progress" />
-    <OutputChoice batch={batch} uploads={uploads} />
-    {failed ? <div className="site-actions">
-      {gate ? <a className="site-button site-button-accent" href={gate}>Start hosting<span aria-hidden="true">→</span></a>
-        : <button type="button" className="site-button" onClick={() => uploads.retry(batch.key)}>Try again</button>}
-      {done > 0 && <button type="button" className="site-link" onClick={() => uploads.skipFailed(batch.key)}>Leave {failed === 1 ? "it" : "them"} out</button>}
-    </div> : <p className="site-hint">You can close this sheet. Uploads keep going while this page stays open.</p>}
-  </div>;
-
-  if (batch.phase === "countdown" || batch.phase === "held") return <div className="upload-status upload-status-action">
-    <h3>Upload complete</h3>
-    <p>{batch.phase === "countdown" ? `Processing starts in ${batch.countdown} s.` : existing && !batch.autoStart
-      ? "The space stays as it is until you process it again with these files." : "Start processing when every file is here."}</p>
-    <OutputChoice batch={batch} uploads={uploads} />
-    <div className="site-actions">
-      <button type="button" className="site-button" onClick={() => void uploads.submit(batch.key)}>{batch.phase === "countdown" ? "Start now"
-        : existing && !batch.autoStart ? "Reprocess with these files" : "Start processing"}<span aria-hidden="true">→</span></button>
-      {batch.phase === "countdown" && <button type="button" className="site-link" onClick={() => uploads.hold(batch.key)}>Wait, I am adding more files</button>}
+  if (batch.phase === "uploading") return <Panel key="uploading" icon={failed ? <CircleAlert /> : <Spinner />} title={failed ? `${failed} ${failed === 1 ? "file" : "files"} did not upload` : `Uploading ${files}`}
+    tone={failed ? "error" : "default"} wide>
+    <div className="grid gap-2">
+      <p className={cn(statusText, "flex flex-wrap justify-between gap-x-3")}>
+        <span>{formatBytes(sent)} of {formatBytes(total)}{left !== null && !failed ? `. ${timeLeft(left)}` : ""}</span>
+        {total > 0 && <span className="font-medium text-foreground">{Math.floor(sent / total * 100)}%</span>}
+      </p>
+      <Meter value={total ? sent / total * 100 : 0} label="Upload progress" active={!failed && sent < total} indicator={failed ? "[&>[data-slot=progress-indicator]]:bg-destructive" : undefined} className="[&_[data-slot=progress]]:h-2" />
     </div>
-  </div>;
+    <OutputChoice batch={batch} uploads={uploads} />
+    {failed ? <div className={actions}>
+      {gate ? <Button asChild className="group/button"><a href={gate}>Start hosting{arrow}</a></Button>
+        : <Button type="button" onClick={() => uploads.retry(batch.key)}><RotateCw aria-hidden="true" />Try again</Button>}
+      {done > 0 && <Button type="button" variant="ghost" onClick={() => uploads.skipFailed(batch.key)}>Leave {failed === 1 ? "it" : "them"} out</Button>}
+    </div> : <p className={hint}>You can close this sheet. Uploads keep going while this page stays open.</p>}
+  </Panel>;
 
-  if (batch.phase === "submitting") return <div className="upload-status"><h3>Starting processing</h3><p>{what}</p></div>;
+  if (batch.phase === "countdown" || batch.phase === "held") return <Panel key="complete" icon={<Check className="animate-pop" />} title="Upload complete" tone="done" wide>
+    <p className={statusText}>{batch.phase === "countdown" ? `Processing starts in ${batch.countdown} s.` : existing && !batch.autoStart
+      ? "The space stays as it is until you process it again with these files." : "Start processing when every file is here."}</p>
+    {batch.phase === "countdown" && <div className="h-1 overflow-hidden rounded-full bg-success/15" aria-hidden="true">
+      <div className="h-full rounded-full bg-success transition-[width] duration-1000 ease-linear" style={{ width: `${Math.max(0, ((batch.countdown ?? 1) - 1) / AUTO_START_SECONDS) * 100}%` }} />
+    </div>}
+    <OutputChoice batch={batch} uploads={uploads} />
+    <div className={actions}>
+      <Button type="button" className="group/button" onClick={() => void uploads.submit(batch.key)}>{batch.phase === "countdown" ? "Start now"
+        : existing && !batch.autoStart ? "Reprocess with these files" : "Start processing"}{arrow}</Button>
+      {batch.phase === "countdown" && <Button type="button" variant="ghost" onClick={() => uploads.hold(batch.key)}>Wait, I am adding more files</Button>}
+    </div>
+  </Panel>;
 
-  if (batch.phase === "processing") return <div className="upload-status upload-status-done">
-    <h3>Processing started</h3>
-    <p>{`${batch.link ? "An agent is bringing over your Matterport space." : "An agent is turning your files into a space."} ${batch.preview
+  if (batch.phase === "submitting") return <Panel key="submitting" icon={<Spinner />} title="Starting processing"><p className={statusText}>{what}</p></Panel>;
+
+  if (batch.phase === "processing") return <Panel key="processing" icon={<CircleCheck className="animate-pop" />} title="Processing started" tone="done">
+    <p className={statusText}>{`${batch.link ? "An agent is bringing over your Matterport space." : "An agent is turning your files into a space."} ${batch.preview
       ? "It stays private to you, and we will email you when it is ready to open. Then you can start hosting to publish it, so you can close this sheet."
       : "We will email you when it is ready, so you can close this sheet."}`}</p>
-    <div className="site-actions">
-      <button type="button" className="site-button" onClick={() => { uploads.dismiss(batch.key); onClose(); }}>Done</button>
-      {!existing && batch.spaceId && <a className="site-link" href={`/account/spaces/${batch.spaceId}`}>Open the space page</a>}
+    <div className={actions}>
+      <Button type="button" onClick={() => { uploads.dismiss(batch.key); onClose(); }}>Done</Button>
+      {!existing && batch.spaceId && <Button asChild variant="ghost" className="group/button"><a href={`/account/spaces/${batch.spaceId}`}>Open the space page{arrow}</a></Button>}
     </div>
-  </div>;
+  </Panel>;
 
-  return <div className="upload-status upload-status-action">
-    <h3>Something went wrong</h3>
-    <p className="site-alert" role="alert">{batch.error ?? "Try again."}</p>
-    <div className="site-actions">
-      {batch.spaceId && (done > 0 || batch.link) && <button type="button" className="site-button" onClick={() => void uploads.submit(batch.key)}>Start processing</button>}
-      <button type="button" className="site-link" onClick={() => void uploads.cancel(batch.key)}>Close</button>
+  return <Panel key="error" icon={<CircleAlert />} title="Something went wrong" tone="error">
+    <Alert variant="destructive"><CircleAlert aria-hidden="true" /><AlertDescription>{batch.error ?? "Try again."}</AlertDescription></Alert>
+    <div className={actions}>
+      {batch.spaceId && (done > 0 || batch.link) && <Button type="button" onClick={() => void uploads.submit(batch.key)}>Start processing</Button>}
+      <Button type="button" variant="ghost" onClick={() => void uploads.cancel(batch.key)}>Close</Button>
     </div>
-  </div>;
+  </Panel>;
 }

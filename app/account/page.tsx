@@ -12,13 +12,15 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Your spaces", robots: { index: false, follow: false } };
 const log = (label: string) => (error: unknown) => console.error(label, error instanceof Error ? error.message : error);
 
-export default async function AccountPage({ searchParams }: { searchParams: Promise<{ checkout?: string; verified?: string; agent?: string }> }) {
+export default async function AccountPage({ searchParams }: { searchParams: Promise<{ checkout?: string; verified?: string; agent?: string; upload?: string }> }) {
   if (!accountsEnabled()) notFound();
   const user = await currentUser();
   const params = await searchParams;
   // Someone who paid in another browser signs in there and still lands on the payment's result.
   if (!user) redirect(typeof params.checkout === "string" && /^cs_[A-Za-z0-9_]{1,200}$/.test(params.checkout)
-    ? `/account/login?next=${encodeURIComponent(`/account?checkout=${params.checkout}${params.agent === "1" ? "&agent=1" : ""}`)}` : "/account/login");
+    ? `/account/login?next=${encodeURIComponent(`/account?checkout=${params.checkout}${params.agent === "1" ? "&agent=1" : ""}`)}`
+    // "Upload a capture" from a signed-out page: make the account, then the upload sheet opens.
+    : params.upload === "1" ? `/account/signup?next=${encodeURIComponent("/account?upload=1")}` : "/account/login");
   if (billingEnabled()) {
     // Returning from Checkout usually beats the webhook; apply the result now.
     if (typeof params.checkout === "string") await applyCheckoutSession(params.checkout, user.id).catch(log("Unable to apply Checkout:"));
@@ -39,6 +41,6 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
     : params.checkout && !spaces.length ? "Payment received. Your plan is active: class results show every player, and the agent drafts tours as often as you like."
     : params.checkout ? "Payment received. Add your files to each space." : undefined;
   return <AccountDashboard brand={siteBrand()} account={describeAccount(fresh)} spaces={spaces} plans={await readPlans()} notice={notice}
-    fromCheckout={typeof params.checkout === "string"} agents={listAgentTokens(fresh.id)} tours={await describeTours(fresh.id)}
+    fromCheckout={typeof params.checkout === "string"} openUpload={params.upload === "1"} agents={listAgentTokens(fresh.id)} tours={await describeTours(fresh.id)}
     following={await followingTours(fresh.id)} />;
 }

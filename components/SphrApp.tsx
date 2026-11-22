@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadBootstrapData, normalizeTour } from "@/lib/bootstrap";
-import type { RuntimeCallbacks, RuntimeState, SphrBootstrap, SphrSpace } from "@/lib/types";
+import type { RuntimeCallbacks, RuntimeState, SphrBootstrap, SphrSpace, TagHover } from "@/lib/types";
 import { ViewerSession, type ViewerEntry } from "@/lib/viewer/ViewerSession";
 import { GraphicsUnavailable } from "@/lib/three/glContext";
 import HudControls, { type SpaceDetails, type TourHeart } from "@/components/HudControls";
@@ -15,8 +15,13 @@ import TourOverlay, { TourFinale } from "@/components/TourOverlay";
 import PlayerName from "@/components/PlayerName";
 import { savedPlay, sendProgress, startPlay } from "@/lib/play-report";
 import type { ViewerHost } from "@/lib/host-link";
-import { applySceneEdits, editorBootstrap, startViewEditingIssue, tourEditorBootstrap, type ViewerEdits } from '@/lib/scene-edits';
+import { applySceneEdits, editorBootstrap, openingSpace, startViewEditingIssue, tagEditingIssue, tourEditorBootstrap, type ViewerEdits } from '@/lib/scene-edits';
 import { vrAvailable, xrPanelFor } from "@/lib/xr-panel";
+import { opensCard, readableTags, type SpaceTag } from "@/lib/space-tags";
+import TagCard, { TagPreview } from "@/components/TagCard";
+import ThemeScope from "@/components/ThemeScope";
+import { cn } from "@/lib/utils";
+import { TriangleAlert } from "lucide-react";
 
 const initialRuntimeState: RuntimeState = {
   loading: {
@@ -53,6 +58,11 @@ type Props = { configUrl?: string; preview?: { title: string; image: string; add
     mode?: "start" | "tour";
     onObjectSelect?: (id: string | null) => void;
     onObjectTransform?: RuntimeCallbacks["onObjectTransform"];
+    /** Tags: the ones the capture came with, and why they can't be edited here (an embedded Matterport viewer). */
+    onTags?: (imported: SpaceTag[], issue: string | null) => void;
+    /** A tag was clicked in the space; editors choose it rather than open its card. */
+    onTagSelect?: RuntimeCallbacks["onTagSelect"];
+    onTagPlace?: RuntimeCallbacks["onTagPlace"];
   };
   /** The tour builder shows visitor controls only while previewing. */
   chrome?: boolean;
@@ -120,6 +130,13 @@ export default function SphrApp({ configUrl, preview, host, info, social, build,
   const [bootstrap, setBootstrap] = useState<SphrBootstrap | null>(null);
   const [runtimeState, setRuntimeState] = useState<RuntimeState>(initialRuntimeState);
   const [started, setStarted] = useState(false);
+  // The tag whose card is open, and whether tags show at all (an embed can hide them with ?tags=0, or Matterport's ?mt=0).
+  const [openTag, setOpenTag] = useState<string | null>(null);
+  const [tagsShown, setTagsShown] = useState(true);
+  // The tag under the pointer, previewed beside it.
+  const [tagHover, setTagHover] = useState<TagHover | null>(null);
+  // The showing space's tags, for the runtime's click callbacks (made once, when the space loads).
+  const tagsRef = useRef<SpaceTag[]>([]);
   // A frame for a thumbnail (?frame): the view alone, without controls or the tour's text.
   const [frame, setFrame] = useState(false);
   useEffect(() => { setFrame(new URLSearchParams(window.location.search).has("frame")); }, []);
@@ -158,6 +175,8 @@ export default function SphrApp({ configUrl, preview, host, info, social, build,
         const data = tourEditor ? tourEditorBootstrap(edited) : editor ? editorBootstrap(edited) : edited;
         if (cancelled) return;
         setBootstrap(data);
+        setOpenTag(null);
+        editor?.onTags?.(readableTags(openingSpace(source).space_data.tags), tagEditingIssue(edited));
 
         if (!viewportRef.current) return;
         const runtime = new ViewerSession(viewportRef.current, data, {
@@ -170,9 +189,23 @@ export default function SphrApp({ configUrl, preview, host, info, social, build,
           onContextLost: (details) => reportError("webgl", new Error("WebGL context lost"), details),
           onXrAction: (id) => xrAction.current(id),
           // Recovered, so not an error: kept with the analytics to show how often it happens.
-          onContextRestored: (details) => track("graphics_restored", { details })
+          onContextRestored: (details) => track("graphics_restored", { details }),
+          onTagHover: editor ? undefined : setTagHover,
+          onTagSelect: editor ? editor.onTagSelect : (id) => {
+            setTagHover(null);
+            const tag = id ? tagsRef.current.find(item => item.id === id) : undefined;
+            // A label with nothing more to say turns the view toward it instead of opening a card.
+            if (tag && !opensCard(tag)) { setOpenTag(null); runtimeRef.current?.focusTag(tag.id); return; }
+            setOpenTag(id);
+            if (id) track("tag_open", { from: "space" });
+          },
+          onTagPlace: editor?.onTagPlace
         });
         runtimeRef.current = runtime;
+        const query = new URLSearchParams(window.location.search);
+        const hideTags = !editor && (query.get("tags") === "0" || query.get("mt") === "0");
+        setTagsShown(!hideTags);
+        if (hideTags) runtime.setTagsShown(false);
         if (process.env.NODE_ENV !== "production") {
           (window as Window & { __SPHR_RUNTIME__?: ViewerSession }).__SPHR_RUNTIME__ = runtime;
         }
@@ -225,6 +258,37 @@ export default function SphrApp({ configUrl, preview, host, info, social, build,
   const activePoint = tour?.spaces[runtimeState.activeSpaceIndex]?.tourpoints[runtimeState.activePointIndex] ?? null;
   const activeSpace = tour?.spaces[runtimeState.activeSpaceIndex] ?? null;
   const viewerSpace = bootstrap?.orderedSpaces?.find(space => String(space.id) === String(activeSpace?.id)) ?? bootstrap?.space;
+  const tags = useMemo(() => readableTags(viewerSpace?.space_data.tags), [viewerSpace]);
+  tagsRef.current = tags;
+  const cardTags = useMemo(() => tags.filter(opensCard), [tags]);
+  const tagCard = openTag ? cardTags.find(tag => tag.id === openTag) : undefined;
+  const hovered = tagHover && tagHover.id !== openTag ? tags.find(tag => tag.id === tagHover.id && opensCard(tag)) : undefined;
+  const closeTag = useCallback(() => { setOpenTag(null); runtimeRef.current?.selectTag(null); }, []);
+  const openTagById = useCallback((id: string, from: "list" | "step" | "link") => {
+    if (!tagsShown) { setTagsShown(true); runtimeRef.current?.setTagsShown(true); }
+    setTagHover(null);
+    setOpenTag(id);
+    runtimeRef.current?.focusTag(id);
+    track("tag_open", { from });
+  }, [tagsShown]);
+  const stepTag = useCallback((step: 1 | -1) => {
+    const index = cardTags.findIndex(tag => tag.id === openTag);
+    const next = cardTags[(index + step + cardTags.length) % cardTags.length];
+    if (next) openTagById(next.id, "step");
+  }, [cardTags, openTag, openTagById]);
+  // Another space of the tour has its own tags.
+  useEffect(() => { setOpenTag(null); setTagHover(null); }, [runtimeState.activeSpaceIndex]);
+  // ?tag=<id> opens that tag's card once the space is showing (Matterport's links to a tag work the same way).
+  const linkedTag = useRef(false);
+  useEffect(() => {
+    if (linkedTag.current || editor || !started || !runtimeState.loading.ready || !tags.length) return;
+    linkedTag.current = true;
+    const id = new URLSearchParams(window.location.search).get("tag");
+    const tag = id ? tags.find(item => item.id === id) : undefined;
+    if (!tag) return;
+    if (opensCard(tag)) openTagById(tag.id, "link");
+    else runtimeRef.current?.focusTag(tag.id);
+  }, [editor, started, runtimeState.loading.ready, tags, openTagById]);
   const hasAudio = Object.values(tour?.audio ?? {}).some((audio) => Boolean(audio.url?.trim())) || Boolean(tour?.effects.some((effect) => effect.type === "sound" || effect.type === "music"));
   const details = useMemo((): SpaceDetails | undefined => {
     const space = bootstrap?.space;
@@ -255,17 +319,19 @@ export default function SphrApp({ configUrl, preview, host, info, social, build,
     const root = rootRef.current;
     if (!root) return;
     const measure = () => {
-      const covering = showingCopy ? [...root.querySelectorAll<HTMLElement>(".tour-copy, .tour-nav")].map((element) => element.getBoundingClientRect()).filter((rect) => rect.height > 0) : [];
+      // A tag's card is a sheet over the bottom of a phone screen too; the tag it turned toward shows above it.
+      const covering = [...root.querySelectorAll<HTMLElement>(showingCopy ? "[data-tour-copy], [data-tour-nav], [data-tag-card]" : "[data-tag-card]")]
+        .map((element) => element.getBoundingClientRect()).filter((rect) => rect.height > 0);
       const spans = covering.some((rect) => rect.width >= window.innerWidth * 0.8);
       const top = Math.min(...covering.map((rect) => rect.top));
       runtimeRef.current?.setViewInset(spans && Number.isFinite(top) ? Math.max(0, window.innerHeight - top) : 0);
     };
     measure();
     const observer = new ResizeObserver(measure);
-    for (const element of root.querySelectorAll(".tour-overlay, .tour-copy, .tour-nav")) observer.observe(element);
+    for (const element of root.querySelectorAll("[data-tour-overlay], [data-tour-copy], [data-tour-nav], [data-tag-card]")) observer.observe(element);
     window.addEventListener("resize", measure);
     return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
-  }, [showingCopy, activePoint, runtimeState.hunt?.hint, runtimeState.hunt?.found.length]);
+  }, [showingCopy, activePoint, runtimeState.hunt?.hint, runtimeState.hunt?.found.length, openTag]);
 
   // A page that shows this hunt in a frame (a school library keeping players' progress, say) hears
   // each find and the finish: the found objects' ids, the number of finds and whether it's finished.
@@ -400,8 +466,10 @@ export default function SphrApp({ configUrl, preview, host, info, social, build,
   }, [xrPanelKey]);
 
   return (
-    <main ref={rootRef} className={`sphr-root${tour?.hasGuidedTour ? " has-guided-tour" : ""}`}>
-      <div ref={viewportRef} className="sphr-viewport" />
+    <main ref={rootRef} className={cn("sphr-root dark font-sans text-neutral-50", tour?.hasGuidedTour && "has-guided-tour")}>
+      {/* A page that is the viewer is dark throughout, menus and toasts included; an editor keeps its page's theme. */}
+      {!editor && <ThemeScope theme="dark" />}
+      <div ref={viewportRef} className="sphr-viewport" onPointerLeave={() => setTagHover(null)} />
       <LoadingScreen
         loading={graphicsLost ? { ...runtimeState.loading, error: "Your browser stopped drawing this space. That can happen when graphics memory runs low." } : runtimeState.loading}
         visible={!started || graphicsLost}
@@ -414,14 +482,18 @@ export default function SphrApp({ configUrl, preview, host, info, social, build,
       <ViewLoadingIndicator busy={started && (Boolean(runtimeState.loading.busy) ||
         Boolean(runtimeState.reconstruction?.visible && runtimeState.reconstruction.loading))} />
 
-      {started && (vrError || runtimeState.navigationError) && <div className="navigation-status" role="alert">{vrError ?? runtimeState.navigationError}</div>}
-      {started && runtimeState.earth && <div className="earth-credit">
+      {started && (vrError || runtimeState.navigationError) && <div role="alert"
+        className="viewer-glass absolute left-2 top-[calc(72px+env(safe-area-inset-top))] z-[25] flex max-w-[calc(100%-32px)] items-start gap-2 rounded-xl px-3 py-2.5 text-sm text-neutral-100 animate-in fade-in slide-in-from-top-2 duration-300 sm:left-6 sm:top-[84px] sm:max-w-md">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden="true" />{vrError ?? runtimeState.navigationError}
+      </div>}
+      {started && runtimeState.earth && <div className="pointer-events-none absolute right-2 bottom-1.5 z-[19] flex max-w-[min(60%,520px)] items-center gap-2 text-[10px] leading-tight text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.85)] max-md:top-[calc(64px+env(safe-area-inset-top))] max-md:bottom-auto max-md:max-w-[calc(100%-32px)]">
         {/* Google asks for its logo and the map's data providers whenever its 3D map is in view. */}
-        <img src="https://maps.gstatic.com/mapfiles/api-3/images/google_white5_hdpi.png" alt="Google" width={59} height={18} />
+        <img src="https://maps.gstatic.com/mapfiles/api-3/images/google_white5_hdpi.png" alt="Google" width={59} height={18} className="h-4 w-auto shrink-0" />
         {runtimeState.earth.credits && <span>{runtimeState.earth.credits}</span>}
       </div>}
-      {started && runtimeState.reconstruction?.visible && (runtimeState.reconstruction.title || runtimeState.reconstruction.credit) && <div className="reconstruction-credit">
-        {runtimeState.reconstruction.title && <span className="reconstruction-title">{runtimeState.reconstruction.title}</span>}
+      {started && runtimeState.reconstruction?.visible && (runtimeState.reconstruction.title || runtimeState.reconstruction.credit) && <div
+        className="pointer-events-none absolute right-6 bottom-14 z-[19] hidden max-w-[min(60%,420px)] flex-col items-end gap-0.5 text-right text-[10px] leading-tight text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.85)] animate-in fade-in duration-500 md:flex">
+        {runtimeState.reconstruction.title && <span className="text-xs font-medium">{runtimeState.reconstruction.title}</span>}
         {runtimeState.reconstruction.credit && <span>{runtimeState.reconstruction.credit}</span>}
       </div>}
       {started && chrome && runtimeState.finished && (tour?.finale || hunt) && <TourFinale
@@ -448,7 +520,24 @@ export default function SphrApp({ configUrl, preview, host, info, social, build,
             onToggleReconstruction={() => runtimeRef.current?.toggleReconstruction()}
             onSelectReconstructionVariant={(id) => runtimeRef.current?.selectReconstructionVariant(id)}
             onEnterVr={vr && runtimeState.loading.ready ? enterVr : undefined}
+            tags={tags.length && !inVr ? {
+              list: tags,
+              shown: tagsShown,
+              open: openTag,
+              onShown: (shown) => { setTagsShown(shown); runtimeRef.current?.setTagsShown(shown); if (!shown) { setOpenTag(null); setTagHover(null); } },
+              onOpen: (id) => {
+                const tag = tags.find(item => item.id === id);
+                if (tag && !opensCard(tag)) {
+                  if (!tagsShown) { setTagsShown(true); runtimeRef.current?.setTagsShown(true); }
+                  setOpenTag(null);
+                  runtimeRef.current?.focusTag(id);
+                } else openTagById(id, "list");
+              }
+            } : undefined}
           />
+          {hovered && tagsShown && !inVr && tagHover && <TagPreview tag={hovered} x={tagHover.x} y={tagHover.y}
+            width={rootRef.current?.clientWidth ?? window.innerWidth} height={rootRef.current?.clientHeight ?? window.innerHeight} />}
+          {tagCard && tagsShown && !inVr && <TagCard tag={tagCard} index={cardTags.indexOf(tagCard)} count={cardTags.length} onClose={closeTag} onStep={stepTag} />}
           {tour?.hasGuidedTour && <TourOverlay
             point={activePoint}
             description={bootstrap?.tour?.description}

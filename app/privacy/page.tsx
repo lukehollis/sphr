@@ -1,17 +1,18 @@
 import { notFound } from "next/navigation";
 import PolicyPage from "@/components/site/PolicyPage";
-import { accountsEnabled } from "@/lib/server/accounts";
+import { accountsEnabled, currentUser } from "@/lib/server/accounts";
 import { siteBrand } from "@/lib/server/brand";
 import { operator } from "@/lib/server/legal";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Privacy" };
 
-export default function PrivacyPage() {
+export default async function PrivacyPage() {
   if (!accountsEnabled()) notFound();
+  const user = await currentUser();
   const { name, contact, updated } = operator();
   const reach = contact ? <a href={`mailto:${contact}`}>{contact}</a> : "the contact address on this site";
-  return <PolicyPage brand={siteBrand()} code="P" title="Privacy" lede={<>Updated {updated}. This hosting service is run by {name}.</>} sections={[
+  return <PolicyPage brand={siteBrand()} account={user?.email} code="P" title="Privacy" lede={<>Updated {updated}. This hosting service is run by {name}.</>} sections={[
     { id: "collect", title: "What we collect", body: <ul>
       <li>Your account: email address, name, and the identifier Google, Apple or LinkedIn gives us when you sign in with them. Passwords are stored only as salted hashes.</li>
       <li>Billing: Stripe processes payments. We keep your Stripe customer and subscription identifiers and status; we never see or store card numbers.</li>
