@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { CSSProperties, ReactNode } from "react";
-import { Building2, Check, CircleAlert, Info } from "lucide-react";
+import { Check, CircleAlert, Info } from "lucide-react";
 import SiteHeader from "@/components/site/SiteHeader";
 import { SiteFooter } from "@/components/site/Chrome";
 import { SiteMain, SiteShell } from "@/components/site/Page";
@@ -29,13 +29,6 @@ export const metadata = {
 
 /** One plan as a card: its prices (monthly and yearly of the same Stripe product) and what it gives. */
 type Offer = { product: string; name: string; key: string; spaces: number | null; prices: Plan[] };
-
-/**
- * Schools and districts don't buy Spacery plans of their own. Mused for Schools covers Mused's tours and simulations
- * for every student, with help on school networks and copies that run offline, and a school that hosts captures of
- * its own on Spacery takes an Enterprise account.
- */
-const schoolsUrl = "https://mused.com/edu/pricing/";
 
 function groupOffers(plans: Plan[]) {
   const offers: Offer[] = [];
@@ -143,8 +136,11 @@ export default async function PricingPage() {
   }
 
   const hostingOffers = groupOffers(plans);
+  // Without an Enterprise plan in Stripe, Enterprise is a card of its own that only gets in touch.
+  const enterpriseCard = Boolean(sales && hostingOffers.length && !hostingOffers.some(offer => offer.key === "enterprise"));
   const build = account ? "/account/tours/new" : `/account/signup?next=${encodeURIComponent("/account/tours/new")}`;
-  const mail = (subject: string) => sales && <a href={`mailto:${sales}?subject=${encodeURIComponent(subject)}`}>{sales}</a>;
+  const contact = (subject: string) => `mailto:${sales}?subject=${encodeURIComponent(subject)}`;
+  const mail = (subject: string) => sales && <a href={contact(subject)}>{sales}</a>;
 
   function offerCard(offer: Offer, index: number) {
     const year = yearly(offer), month = monthly(offer);
@@ -157,12 +153,15 @@ export default async function PricingPage() {
       `${amount(main)} ${formatPeriod(main.interval, main.intervalCount)} for each space you host`,
       "A public link and an embed for every space",
       "Add or delete spaces any time, prorated on your next invoice",
-      "Every player in your class results while you host"
+      "Every player in your tours' results while you host"
     ] : [
       "Every player in your tours' results, with spreadsheets",
       "The agent drafts tours and hunts as often as you like",
       `Host ${spacesText(offer.spaces)} of your own, with a public link and embed`
     ];
+    // The largest plan is also where bigger customers write, for more spaces or an invoice.
+    const enterprise = offer.key === "enterprise" && sales;
+    if (enterprise) features.push("More spaces, invoices and purchase orders when you get in touch");
     const featured = current && offer.prices.some(plan => plan.id === current.id) ? "Your plan"
       : better && offer.prices.some(plan => plan.id === better.id) ? `Covers your ${spaces} spaces for less` : undefined;
     // Hosting cards, four to a row, keep the button short.
@@ -176,6 +175,7 @@ export default async function PricingPage() {
       actions={<>
         <PricingAction {...action(main, label(main), "ink")} />
         {others.map(plan => <PricingAction key={plan.id} {...action(plan, `Or pay ${price(plan)}`, "outline")} />)}
+        {enterprise && <PricingAction label="Get in touch" variant="outline" href={contact("Enterprise")} />}
       </>} />;
   }
 
@@ -196,66 +196,52 @@ export default async function PricingPage() {
       {live && current && <Alert role="status" className="mb-8 animate-rise"><Info aria-hidden="true" /><AlertDescription className={cn("text-foreground", prose)}><p>You&apos;re on {current.name} at {price(current)}. <a href="/account/plan">Manage your plan</a></p></AlertDescription></Alert>}
       {live && !current && <Alert role="status" className="mb-8 animate-rise"><Info aria-hidden="true" /><AlertDescription className={cn("text-foreground", prose)}><p>Your plan is not listed here any more. You can keep it, or switch on the <a href="/account/plan">plan page</a>.</p></AlertDescription></Alert>}
 
-      <section aria-labelledby="teachers-title" id="teachers" className="scroll-mt-20">
-        <GroupHead id="teachers-title" title="Teachers and schools">
-          Students play from a link and don&apos;t need accounts. Your first {FREE_PLAYERS} players show in your class results, and a hosting plan shows them all.
-        </GroupHead>
-        <div className="grid gap-6 md:grid-cols-2">
-          <PlanCard name="Free" audience="For trying it with a class" plan={{ amount: formatMoney(0, plans[0]?.currency ?? "usd"), period: "forever" }}
-            featured={freeFirst ? "Start here" : undefined}
-            features={[
-              `Build tours and scavenger hunts on ${brand}'s public spaces`,
-              "Share them with a link, no student accounts needed",
-              `Class results for your first ${FREE_PLAYERS} players`,
-              ...billing ? [`The agent drafts ${FREE_AGENT_DRAFTS} tours a month`, `Your first 3D capture as a free private preview for ${previewDays()} days`] : []
-            ]}
-            actions={<PricingAction label="Start building free" variant={freeFirst ? "ink" : "outline"} href={build} />} />
-          <PlanCard name="Schools and districts" index={1} audience="For every student at a school" plan={{ amount: "Quoted", period: "by the year" }}
-            features={[
-              "Mused's tours, trivia and simulations for every student, with school sign-in",
-              "Help from the Mused team when a school network blocks the tours",
-              "Copies of the tours that run without the internet",
-              `${brand} for captures of your own, as an Enterprise account`
-            ]}
-            actions={<PricingAction label="See Mused for Schools" variant="outline" href={schoolsUrl} />}
-            note={sales ? <>Hosting your school&apos;s own captures? Email {mail("Enterprise for a school")}.</> : undefined} />
-        </div>
-      </section>
-
-      {hostingOffers.length > 0 && <section aria-labelledby="hosting-title" id="hosting" className="mt-20 scroll-mt-20">
+      {hostingOffers.length > 0 && <section aria-labelledby="hosting-title" id="hosting" className="scroll-mt-20">
         <GroupHead id="hosting-title" title="Hosting your own spaces">
           Upload a 3D capture and host it with a public link and an embed. Your first capture is a free private preview, so you pay when you publish it or keep it.
         </GroupHead>
-        <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-[repeat(var(--cards),minmax(0,1fr))]" style={{ "--cards": hostingOffers.length } as CSSProperties}>{hostingOffers.map(offerCard)}</div>
-        {sales && <div className={cn("mt-8 flex items-start gap-3 rounded-xl border bg-muted/40 px-5 py-4 text-sm leading-relaxed", prose)}>
-          <Building2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          <p>Running tours for a museum, university or company at a larger scale? Email {mail("Larger plan")} and we will set you up with a plan and an invoice.</p>
-        </div>}
+        <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-[repeat(var(--cards),minmax(0,1fr))]" style={{ "--cards": hostingOffers.length + (enterpriseCard ? 1 : 0) } as CSSProperties}>
+          {hostingOffers.map(offerCard)}
+          {enterpriseCard && <PlanCard name="Enterprise" index={hostingOffers.length} audience="For museums, universities and companies" plan={{ amount: "Custom", period: "by the year" }}
+            features={["As many spaces as you need", "Invoices and purchase orders", "Help moving your captures over"]}
+            actions={<PricingAction label="Get in touch" variant="outline" href={contact("Enterprise")} />} />}
+        </div>
       </section>}
+
+      <section aria-labelledby="free-title" id="free"
+        className={cn("mt-8 grid gap-6 rounded-xl border bg-muted/40 p-6 animate-rise md:grid-cols-[minmax(0,13rem)_minmax(0,1fr)_auto] md:items-center", !hostingOffers.length && "mt-0")}
+        style={{ animationDelay: "360ms" }}>
+        <div className="grid gap-1">
+          <h2 id="free-title" className="text-lg font-semibold tracking-tight">Free</h2>
+          <p className="flex items-baseline gap-2"><b className="text-3xl font-semibold tracking-tight tabular-nums">{formatMoney(0, plans[0]?.currency ?? "usd")}</b><span className="text-sm text-muted-foreground">forever</span></p>
+        </div>
+        <ul className="grid gap-x-8 gap-y-2.5 text-sm sm:grid-cols-2">
+          {[`Build tours and scavenger hunts on ${brand}'s public spaces`, "Share them with a link, no player accounts needed", `Results for your first ${FREE_PLAYERS} players`,
+            ...billing ? [`The agent drafts ${FREE_AGENT_DRAFTS} tours a month`, `Your first 3D capture as a free private preview for ${previewDays()} days`] : []]
+            .map(feature => <li key={feature} className="flex gap-2.5 leading-snug"><Check aria-hidden="true" className="mt-px size-4 shrink-0 text-muted-foreground" />{feature}</li>)}
+        </ul>
+        <div className="md:w-52"><PricingAction label="Start building free" variant={freeFirst ? "ink" : "outline"} href={build} /></div>
+      </section>
 
       {billing && !plans.length && <Alert variant="destructive" className="mt-10"><CircleAlert aria-hidden="true" /><AlertDescription>Plans can&apos;t be shown right now. Reload the page in a moment.</AlertDescription></Alert>}
 
       <section aria-labelledby="faq-title" className={cn("mt-24 grid gap-x-12 gap-y-10 border-t pt-12 md:grid-cols-2", prose)}>
         <h2 id="faq-title" className="text-2xl font-semibold tracking-tight md:col-span-2">Questions</h2>
         <div className="grid content-start gap-2">
-          <h3 className="font-medium">Do my students need accounts?</h3>
-          <p className="text-sm leading-relaxed text-muted-foreground">No. They open your hunt from its link and type their name, or play without one. Their progress shows in your class results.</p>
+          <h3 className="font-medium">Do players need accounts?</h3>
+          <p className="text-sm leading-relaxed text-muted-foreground">No. They open your tour or hunt from its link and type their name, or play without one. Their progress shows in your results.</p>
         </div>
         <div className="grid content-start gap-2">
           <h3 className="font-medium">What counts as a space?</h3>
-          <p className="text-sm leading-relaxed text-muted-foreground">A space is a 3D capture you upload, like a classroom, museum or site you scanned. Tours and hunts you build on {brand}&apos;s public spaces don&apos;t count, and you can build as many as you like.</p>
+          <p className="text-sm leading-relaxed text-muted-foreground">A space is a 3D capture you upload, like a home, museum or site you scanned. Tours and hunts you build on {brand}&apos;s public spaces don&apos;t count, and you can build as many as you like.</p>
         </div>
         <div className="grid content-start gap-2">
           <h3 className="font-medium">How do I pay, and can I cancel?</h3>
           <p className="text-sm leading-relaxed text-muted-foreground">You pay on Stripe&apos;s secure checkout page. You can cancel any time from your account, and your plan keeps working until the end of the period you paid for.</p>
         </div>
-        <div className="grid content-start gap-2">
-          <h3 className="font-medium">Is there a plan for my school?</h3>
-          <p className="text-sm leading-relaxed text-muted-foreground">Schools and districts get their plans through <a href={schoolsUrl}>Mused for Schools</a>, which covers Mused&apos;s tours and simulations for every student, with help when the school network gets in the way. A school that hosts captures of its own on {brand} takes an Enterprise account.{sales ? <> Email {mail("Enterprise for a school")} to set one up.</> : null}</p>
-        </div>
         {sales && <div className="grid content-start gap-2">
           <h3 className="font-medium">Can we pay by invoice or purchase order?</h3>
-          <p className="text-sm leading-relaxed text-muted-foreground">Yes. Email {mail("Invoice")} with your school or organization&apos;s name, and we will set you up with an invoice.</p>
+          <p className="text-sm leading-relaxed text-muted-foreground">Yes. Email {mail("Invoice")} with your organization&apos;s name, and we will set you up with an invoice.</p>
         </div>}
       </section>
 

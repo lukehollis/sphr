@@ -89,7 +89,7 @@ const noteLook = "max-w-2xl text-sm leading-relaxed text-pretty text-muted-foreg
 export function EnterpriseNote({ email }: { email: string | null }) {
   if (!email) return null;
   return <p className={noteLook}>
-    Running tours for a museum, school or company at a larger scale? Email <a href={`mailto:${email}?subject=${encodeURIComponent("Enterprise plan")}`}>{email}</a> and
+    Running tours for a museum, university or company at a larger scale? Email <a href={`mailto:${email}?subject=${encodeURIComponent("Enterprise plan")}`}>{email}</a> and
     we'll set you up with an enterprise plan.
   </p>;
 }

@@ -138,6 +138,6 @@ export default function SceneLibrary({ scenes, showAdminLink = false, brand, acc
         {query && <EmptyContent><Button type="button" variant="outline" size="sm" onClick={clear}>Clear search</Button></EmptyContent>}
       </Empty>}
     </SiteMain>
-    <SiteFooter brand={brand} note={<>© {new Date().getFullYear()} <a href="https://mused.com/" className="transition-colors hover:text-foreground">mused.com</a></>} />
+    <SiteFooter brand={brand} />
   </SiteShell>;
 }

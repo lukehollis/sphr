@@ -230,9 +230,10 @@ suits teachers.
 
 The public pricing page (`/pricing`) shows every plan as a card with its own button, read from
 Stripe like the plan page. Prices of the same Stripe product (a plan's monthly and yearly prices)
-share a card, with the yearly price first and the saving shown. Plans whose `sphr_plan` metadata
-(or product name) is `classroom` or `school` are listed for teachers and schools, after a free card,
-and the smallest of them carries the page's one red button; every other plan is listed under hosting.
+share a card, with the yearly price first and the saving shown. The plans sit in one row, and the
+free plan follows them in a strip of its own. The plan whose `sphr_plan` metadata (or product name) is
+`enterprise` also offers "Get in touch", an email to `SPHR_SALES_EMAIL`; without one in Stripe, an
+Enterprise card of its own only gets in touch.
 Visitors who are signed out go to sign-up and then to `/account/plan?plan=<price>`, which opens with
 that plan chosen. Signed-in customers who manage billing go straight to Checkout
 (`checkout_started` records `from: "pricing"`), subscribers see their plan and links to switch, and team
