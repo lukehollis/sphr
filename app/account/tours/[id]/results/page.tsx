@@ -9,7 +9,7 @@ import { allPlayersShown, askingNames, FREE_PLAYERS, listPlays, playMinutes, pla
 import { readUserTour, tourPath } from "@/lib/server/user-tours";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Class results", robots: { index: false, follow: false } };
+export const metadata = { title: "Results", robots: { index: false, follow: false } };
 
 /** Who played the owner's shared tour or hunt and how far each got (lib/server/tour-plays.ts). */
 export default async function TourResultsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ checkout?: string }> }) {

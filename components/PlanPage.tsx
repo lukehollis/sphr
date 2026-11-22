@@ -104,7 +104,7 @@ export default function PlanPage({ account: initial, plans, brand, build, result
     lead = forSpace.expired ? `${forSpace.title} is offline because its free preview ended. Start hosting to bring it back, with the same link.`
       : `Start hosting to make ${forSpace.title} public with a link you can share and an embed, or to keep it after its free preview${forSpace.until ? ` ends on ${previewDate(forSpace.until)}` : ""}.${perSpace ? ` Pay as you go is ${price(perSpace)} for each space.` : ""}`;
   } else if (spaces === 0 && plans.length > 1) {
-    lead = `Building tours and scavenger hunts is free. A plan shows every player in your class results, lets the agent draft as often as you like, and covers a set number of spaces of your own.${perSpace ? ` Pay as you go is ${price(perSpace)} for each space you host.` : ""}`;
+    lead = `Building tours and scavenger hunts is free. A plan shows every player in your results, lets the agent draft as often as you like, and covers a set number of spaces of your own.${perSpace ? ` Pay as you go is ${price(perSpace)} for each space you host.` : ""}`;
   } else {
     lead = perSpace ? `Pay as you go is ${price(perSpace)} for each space you host.${plans.length > 1 ? " A plan covers a set number of spaces for one price." : ""}${account.preview?.available ? " Your first capture is a free private preview, so you pay when you publish it or keep it." : ""}`
       : "Plans could not be loaded. Try again in a moment.";
@@ -113,7 +113,7 @@ export default function PlanPage({ account: initial, plans, brand, build, result
     : spaces === 0 ? "Choose a plan" : "Start hosting";
   const hint = active ? "A change applies now, and your next invoice is prorated for the rest of this period."
     : saveCard ? "Your card is saved on a secure page and nothing is charged today. Then you go straight to building."
-    : building && forResults ? "You pay on a secure checkout page and can cancel any time. Then you're back at your class results."
+    : building && forResults ? "You pay on a secure checkout page and can cancel any time. Then you're back at your results."
     : building ? "You pay on a secure checkout page and can cancel any time. Then you go straight to building."
     : forSpace ? "You pay on a secure checkout page, can cancel any time, and come back to your space afterwards."
     : forImport && spaces > 0 ? "You pay on a secure checkout page and can cancel any time. Then you're back at your list, and its spaces start coming over."

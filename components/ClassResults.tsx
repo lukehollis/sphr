@@ -57,10 +57,10 @@ export default function ClassResults({ brand, account, tour, asking: initiallyAs
 
   return <AccountShell brand={brand} account={account} current="tours">
     <SiteMain>
-      <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { href: `/account/tours/${tour.id}`, label: tour.title }, { label: "Class results" }]} title="Class results" description={tour.title} className="mb-4" />
+      <PageHeader crumbs={[{ href: "/account", label: "Your spaces" }, { href: `/account/tours/${tour.id}`, label: tour.title }, { label: "Results" }]} title="Results" description={tour.title} className="mb-4" />
       <p className="mb-8 max-w-2xl animate-rise text-pretty text-foreground/90 [animation-delay:60ms]">
-        {counts.players === 0 ? (tour.public ? `No one has played it yet. Share the ${hunt ? "hunt" : "tour"}'s link with your class, and each player shows here.`
-          : `Only you can open it for now. Choose Anyone with the link in the builder and share the link with your class, and each player shows here.`)
+        {counts.players === 0 ? (tour.public ? `No one has played it yet. Share the ${hunt ? "hunt" : "tour"}'s link, and each player shows here.`
+          : `Only you can open it for now. Choose Anyone with the link in the builder and share the link, and each player shows here.`)
           : `${counts.players} ${counts.players === 1 ? "player" : "players"}, ${counts.finished} finished.`}
       </p>
       <div className="empty:hidden mb-6 grid gap-3" aria-live="polite">

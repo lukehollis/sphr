@@ -18,7 +18,7 @@ export default function PlayerName({ kind, onDone }: { kind: "tour" | "hunt"; on
       className="w-full max-w-sm rounded-2xl border bg-card p-6 text-card-foreground shadow-2xl animate-in fade-in zoom-in-95 slide-in-from-bottom-2 duration-300">
       <div className="mb-4 grid size-10 place-items-center rounded-full bg-muted"><UserRound className="size-5" aria-hidden="true" /></div>
       <h2 id="player-name-title" className="text-xl font-semibold tracking-tight">What&apos;s your name?</h2>
-      <p className="mt-1.5 text-sm text-muted-foreground">Your teacher sees it with how far you get in the {kind === "hunt" ? "hunt" : "tour"}.</p>
+      <p className="mt-1.5 text-sm text-muted-foreground">Whoever made the {kind === "hunt" ? "hunt" : "tour"} sees it with how far you get.</p>
       <Label htmlFor="player-name-input" className="sr-only">Your name</Label>
       <Input id="player-name-input" value={name} maxLength={40} autoComplete="off" autoFocus spellCheck={false}
         placeholder="First name and last initial" onChange={(event) => setName(event.target.value)} className="mt-5 h-11 text-base md:text-base" />

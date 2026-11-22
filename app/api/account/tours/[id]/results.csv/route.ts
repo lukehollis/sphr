@@ -8,7 +8,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (error) return error;
   if (!allPlayersShown(user.id)) {
     const plan = `${publicOrigin(request)}/account/plan`;
-    return accountResponse({ error: `Downloading class results comes with a plan. Choose one at ${plan}`, plan }, 402);
+    return accountResponse({ error: `Downloading results comes with a plan. Choose one at ${plan}`, plan }, 402);
   }
   // A cell starting with = + - @ is read as a formula by spreadsheets, so names never start with one.
   const cell = (value: string) => `"${value.replace(/^[=+\-@\t\r]+/, "").replaceAll('"', '""')}"`;
@@ -17,7 +17,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     rows.push([play.name || "No name", play.started.slice(0, 16).replace("T", " ") + " UTC", playProgress(play, tour.kind),
       play.finished ? "Yes" : "No", playMinutes(play.seconds)].map(cell).join(","));
   }
-  const filename = `${tour.title.replace(/[^\w -]+/g, "").trim().slice(0, 60) || "tour"} class results.csv`;
+  const filename = `${tour.title.replace(/[^\w -]+/g, "").trim().slice(0, 60) || "tour"} results.csv`;
   return new Response(rows.join("\r\n") + "\r\n", { headers: { "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "private, no-store" } });
 }

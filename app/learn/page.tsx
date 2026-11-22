@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 const title = "Make your own tours and scavenger hunts";
-const description = "A walkthrough for teachers and students. Choose a tomb, temple or museum, describe a tour or scavenger hunt, and share it with your class as one link.";
+const description = "A walkthrough of building a tour or scavenger hunt. Choose a tomb, temple or museum, describe what you want, and share it as one link.";
 
 export const metadata: Metadata = {
   title, description, alternates: { canonical: "/learn" },
@@ -30,7 +30,7 @@ const start = "/account/tours/new";
 const examplePrompts = [
   "A scavenger hunt for sixth graders in the tomb of Nefertari. Hide five things a queen would need in the afterlife, with a clue and a hint for each.",
   "A guided tour of Luxor Temple in six stops for a ninth grade world history class, about the Opet Festival. Keep each stop under eighty words.",
-  "A mystery for a Latin club at the Library of Celsus. Someone has stolen a scroll, and students find four clues to work out who."
+  "A mystery at the Library of Celsus. Someone has stolen a scroll, and players find four clues to work out who."
 ];
 
 type Step = { id: string; title: string; body: ReactNode; shot: string; alt: string };
@@ -53,7 +53,7 @@ export default async function LearnPage() {
     { id: "account", title: "Create your account", shot: "signup", alt: "The sign-up page, with Continue with Google and a form for name, email and password",
       body: <>
         <p>Sign up with Google or with your email address. If you use email, open the link we send you to confirm it, and look in spam if it doesn&apos;t arrive.</p>
-        <p className={hint}>Students who only play a tour or a hunt don&apos;t need an account.</p>
+        <p className={hint}>People who only play a tour or a hunt don&apos;t need an account.</p>
       </> },
     { id: "choose", title: "Choose what to make and where", shot: "picker", alt: "Choosing Scavenger hunt and searching the spaces for tombs, with four tombs shown",
       body: <>
@@ -72,12 +72,12 @@ export default async function LearnPage() {
       </> },
     { id: "edit", title: "Make it your own", shot: "builder", alt: "A drafted scavenger hunt open in the builder, with the clue about the painted cows in the tomb of Nefertari ready to edit",
       body: <p>Every word can change. Open a stop or a clue to rewrite it, drag objects into place in the view, and add effects, looks, skies and music from the tabs. Save whenever you like.</p> },
-    { id: "share", title: "Share it with your class", shot: "share", alt: "The builder settings switched to Anyone with the link, with a Copy the link button",
-      body: <p>Switch it from Only you to Anyone with the link, press Save, then copy the link into your class page, slides or an email. It opens in any browser on a laptop, tablet or phone.</p> },
+    { id: "share", title: "Share it", shot: "share", alt: "The builder settings switched to Anyone with the link, with a Copy the link button",
+      body: <p>Switch it from Only you to Anyone with the link, press Save, then copy the link into a page, slides or an email. It opens in any browser on a laptop, tablet or phone.</p> },
     { id: "play", title: "Play it together", shot: "play", alt: "A scavenger hunt being played in the tomb of Seti I, with a friendly ghost on the stairs and the first clue in the corner",
       body: <>
-        <p>Students look around and move through the space on their own. A tour leads them stop by stop, and a hunt counts every find until they reach the end.</p>
-        <p className={hint}>Each student types their name before they start, and Class results in the builder shows who found what and who finished.</p>
+        <p>Players look around and move through the space on their own. A tour leads them stop by stop, and a hunt counts every find until they reach the end.</p>
+        <p className={hint}>Each player types their name before they start, and Results in the builder shows who found what and who finished.</p>
       </> }
   ];
 
@@ -85,7 +85,7 @@ export default async function LearnPage() {
     <SiteHeader brand={brand} home={user ? "/account" : "/learn"} nav={nav} account={user?.email} signOut={user ? "account" : undefined} />
     <SiteMain>
       <PageHeader crumbs={[user ? { href: "/account", label: "Your spaces" } : { href: "/", label: brand }, { label: "How it works" }]} title={title}
-        description="For teachers and students. Build inside a real tomb, temple or museum, and share it with your class as one link." />
+        description="Build inside a real tomb, temple or museum, and share it as one link." />
       <div className="-mt-2 mb-16 flex flex-wrap gap-3 animate-rise sm:mb-24" style={{ animationDelay: "80ms" }}>
         <a className={cn(buttonVariants({ size: "lg", variant: "brand" }), "group/button w-full sm:w-auto")} href={start}>Start building{arrow}</a>
         {hunts.length > 0 && <a className={cn(buttonVariants({ size: "lg", variant: "outline" }), "group/button w-full sm:w-auto")} href="#examples"><Play aria-hidden="true" />Play a scavenger hunt first</a>}
@@ -107,7 +107,7 @@ export default async function LearnPage() {
       {hunts.length > 0 && <section id="examples" aria-labelledby="examples-title" className="mt-24 scroll-mt-20">
         <div className="mb-6 space-y-1">
           <h2 id="examples-title" className="text-2xl font-semibold tracking-tight">Play one first</h2>
-          <p className="text-sm text-muted-foreground">Scavenger hunts made with this builder. Open one to see what your students will see.</p>
+          <p className="text-sm text-muted-foreground">Scavenger hunts made with this builder. Open one to see what your players will see.</p>
         </div>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,240px),1fr))] gap-x-5 gap-y-8">
           {hunts.map(hunt => <a key={hunt.id} className="group/tile block min-w-0 rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" href={hunt.path}>

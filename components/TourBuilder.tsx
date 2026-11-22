@@ -57,8 +57,8 @@ type Tab = "stops" | "objects" | "effects" | "look" | "sky" | "map";
 const STARTER_PROMPTS: Record<ExperienceKind, { label: string; prompt: string }[]> = {
   hunt: [
     {
-      label: "7-clue classroom hunt",
-      prompt: "Create a 7-clue classroom scavenger hunt around this space where each hidden object has a clever clue, a directional hint, and reveals a real historical or architectural fact when found."
+      label: "7-clue scavenger hunt",
+      prompt: "Create a 7-clue scavenger hunt around this space where each hidden object has a clever clue, a directional hint, and reveals a real historical or architectural fact when found."
     },
     {
       label: "Riddle & mystery hunt",
@@ -79,8 +79,8 @@ const STARTER_PROMPTS: Record<ExperienceKind, { label: string; prompt: string }[
       prompt: "Build a 7-stop atmospheric story tour through this space using dramatic sky lighting, visual looks at key moments, and immersive sound."
     },
     {
-      label: "Student field trip",
-      prompt: "Create a 7-stop interactive field trip for students explaining how this place was built, who used it, and what details to look closely at."
+      label: "Field trip",
+      prompt: "Create a 7-stop interactive field trip explaining how this place was built, who used it, and what details to look closely at."
     }
   ]
 };
@@ -606,7 +606,7 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
           </Button>
           <span className="ml-auto flex items-center gap-1">
             {tour && <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-              <a href={`/account/tours/${tour.id}/results`}><ChartBar aria-hidden="true" className="max-sm:hidden" />Class results</a>
+              <a href={`/account/tours/${tour.id}/results`}><ChartBar aria-hidden="true" className="max-sm:hidden" />Results</a>
             </Button>}
             <Button asChild variant="outline" size="sm" className="group/open">
               <a href={link} target="_blank" rel="noreferrer">{tour ? (hunt ? "Open hunt" : "Open tour") : "View space"}<ArrowUpRight aria-hidden="true" className="transition-transform duration-200 group-hover/open:translate-x-0.5 group-hover/open:-translate-y-0.5" /></a>

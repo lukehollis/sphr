@@ -662,7 +662,7 @@ try {
   assert.equal((await anonymous.request(`/api/tours/${hunt.id}/plays/${anaPlay}`, { method: 'POST', json: { found: 1 }, headers: { Origin: 'https://elsewhere.example' } })).status, 400,
     'only pages of this site send progress');
   let results = (await (await alice.get(`/account/tours/${hunt.id}/results`)).text()).replaceAll('<!-- -->', '');
-  assert.ok(results.includes('Class results') && results.includes('Ana R.') && results.includes('1 of 1 found') && results.includes('1 player, 1 finished')
+  assert.ok(results.includes('Results') && results.includes('Ana R.') && results.includes('1 of 1 found') && results.includes('1 player, 1 finished')
     && results.includes('2 minutes'), 'the owner sees who found what');
   assert.equal((await bob.get(`/account/tours/${hunt.id}/results`)).status, 404, "no one else sees a tour's results");
   response = await alice.get(`/api/account/tours/${hunt.id}/results.csv`);
@@ -1041,7 +1041,7 @@ try {
   assert.equal((await tess.post('/api/account/billing/checkout', {})).status, 400, 'without a space, a plan has to be named');
   assert.equal((await tess.post('/api/account/billing/checkout', { plan: 'price_space' })).status, 400, 'pay as you go waits for a space');
   teacherPage = (await (await tess.get('/account/plan?plan=price_classyear')).text()).replaceAll('<!-- -->', '');
-  assert.ok(teacherPage.includes('Choose a plan') && teacherPage.includes('class results') && teacherPage.includes('Continue to payment'), 'the plan page offers to pay before any space');
+  assert.ok(teacherPage.includes('Choose a plan') && teacherPage.includes('your results') && teacherPage.includes('Continue to payment'), 'the plan page offers to pay before any space');
   assert.match(teacherPage, /<input(?=[^>]*value="price_classyear")(?=[^>]*checked="")[^>]*>/, 'with the plan from the pricing page chosen');
   assert.ok(teacherPage.includes('Up to 1 space<') && !teacherPage.includes('1 spaces'), 'one space is said properly');
   response = await tess.post('/api/account/billing/checkout', { plan: 'price_classyear', source: 'pricing' });
