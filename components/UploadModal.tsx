@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, CloudUpload, CreditCard, FolderUp, Info, Link2, Pencil, RotateCw, Upload, WifiOff, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, CloudUpload, CreditCard, FolderOpen, FolderUp, Info, Link2, Pencil, RotateCw, Upload, WifiOff, X } from "lucide-react";
 import { accountRequest } from "./AccountAuth";
 import { reportError, track } from "./Analytics";
 import { ConstructionDrawing } from "./site/Chrome";
@@ -25,6 +25,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
+import { captureKinds, documentsRefusal, onlyDocuments } from "@/lib/capture-files";
 import type { Plan } from "@/lib/server/billing";
 import type { SpaceView } from "@/lib/server/customer-spaces";
 
@@ -66,6 +67,8 @@ export type Batch = {
   preview?: boolean;
   /** Why the free preview was not given, when payment comes first for this capture. */
   note?: string;
+  /** The account's free preview, when it was started and never processed: the space the person may have meant. */
+  previewSpace?: { id: string; title: string };
   /** A Matterport space brought over from its link, with the number of 360 photos when Matterport said. */
   link?: MatterportLink;
 };
@@ -127,9 +130,9 @@ export function useUploadBatches(onChange: () => void) {
       running.current.set(key, (running.current.get(key) ?? 0) + 1);
       void uploadFile(spaceId, next.file, update => patchTransfer(key, transferKey, update))
         .catch(failure => {
-          const { message, data } = failure as Error & { data?: { gate?: string; plan?: string } };
-          track("upload_error", { step: "upload", message });
-          patchTransfer(key, transferKey, { state: "failed", error: message, gate: data?.gate ? data.plan : undefined });
+          const { message, data, lost } = failure as Error & { data?: { gate?: string; plan?: string }; lost?: boolean };
+          track("upload_error", { step: "upload", message, ...(lost ? { lost: true } : {}) });
+          patchTransfer(key, transferKey, { state: "failed", error: message, lost, gate: data?.gate ? data.plan : undefined });
         })
         .finally(() => {
           running.current.set(key, (running.current.get(key) ?? 1) - 1);
@@ -148,12 +151,21 @@ export function useUploadBatches(onChange: () => void) {
   }, [patchTransfer]);
 
   const enqueue = useCallback((key: string, files: PickedFile[]) => {
-    const stamped = files.map((item, index) => ({ ...item, key: `${Date.now()}-${index}-${item.path}` }));
+    // A file chosen again after it failed (a lost file, a dropped connection) takes the failed one's place, and the
+    // server carries on from what storage kept.
+    const failed = (latest.current.find(item => item.key === key)?.transfers ?? []).filter(entry => entry.state === "failed");
+    const again = new Map<string, Transfer>();
+    const stamped = files.map((item, index) => {
+      const earlier = failed.find(entry => !again.has(entry.key) && entry.name === item.file.name && entry.size === item.file.size);
+      if (earlier) again.set(earlier.key, earlier);
+      return { ...item, key: earlier?.key ?? `${Date.now()}-${index}-${item.path}` };
+    });
     for (const item of stamped) picked.current.set(item.key, item);
     queues.current.set(key, [...(queues.current.get(key) ?? []), ...stamped]);
-    const transfers: Transfer[] = stamped.map(item => ({ key: item.key, name: item.file.name, size: item.file.size, sent: 0, state: "waiting" }));
+    const transfers: Transfer[] = stamped.filter(item => !again.has(item.key))
+      .map(item => ({ key: item.key, name: item.file.name, size: item.file.size, sent: 0, state: "waiting" }));
     setBatches(items => items.map(item => item.key !== key ? item : {
-      ...item, transfers: [...item.transfers, ...transfers],
+      ...item, transfers: [...item.transfers.map(entry => again.has(entry.key) ? { ...entry, state: "waiting" as const, sent: 0, error: undefined, lost: undefined } : entry), ...transfers],
       // New files during the countdown mean the customer is still adding: wait for them.
       phase: item.phase === "countdown" || item.phase === "held" ? "uploading" : item.phase, countdown: undefined
     }));
@@ -199,8 +211,8 @@ export function useUploadBatches(onChange: () => void) {
       const checkout = result.checkout ?? result.portal;
       if (result.space.status === "unpaid") {
         // An open payment keeps the plan chosen for it. A capture the free preview did not take says why.
-        patch(key, { phase: "payment", checkoutUrl: checkout, plan: result.plan ?? null, error: result.error,
-          note: result.previewDeclined === "large" || result.previewDeclined === "busy" ? result.previewNote : undefined });
+        patch(key, { phase: "payment", checkoutUrl: checkout, plan: result.plan ?? null, error: result.error, previewSpace: result.previewSpace,
+          note: result.previewDeclined === "large" || result.previewDeclined === "busy" || result.previewSpace ? result.previewNote : undefined });
         remember(result.space.id);
       } else {
         patch(key, { preview: Boolean(result.preview) });
@@ -286,14 +298,14 @@ export function useUploadBatches(onChange: () => void) {
   const hold = useCallback((key: string) => patch(key, { phase: "held", countdown: undefined }), [patch]);
   const chooseOutput = useCallback((key: string, output: Output) => patch(key, { output }), [patch]);
 
-  /** Sends the failed files again. */
+  /** Sends the failed files again, except files the browser lost, which only choosing them again can bring back. */
   const retry = useCallback((key: string) => {
     const batch = latest.current.find(item => item.key === key);
     if (!batch) return;
-    const failed = batch.transfers.filter(entry => entry.state === "failed");
+    const failed = batch.transfers.filter(entry => entry.state === "failed" && !entry.lost);
     queues.current.set(key, [...(queues.current.get(key) ?? []), ...failed.map(entry => picked.current.get(entry.key)!).filter(Boolean)]);
     patch(key, item => ({ phase: "uploading", error: undefined,
-      transfers: item.transfers.map(entry => entry.state === "failed" ? { ...entry, state: "waiting" as const, sent: 0, error: undefined } : entry) }));
+      transfers: item.transfers.map(entry => entry.state === "failed" && !entry.lost ? { ...entry, state: "waiting" as const, sent: 0, error: undefined } : entry) }));
     setTimeout(() => pump(key), 0);
   }, [patch, pump]);
 
@@ -455,6 +467,15 @@ function Pickers({ onFiles, compact = false }: { onFiles: (files: PickedFile[]) 
   </div>;
 }
 
+/** One button that opens the file picker, for files the browser lost and the person chooses again. */
+function ChooseAgain({ onFiles, count }: { onFiles: (files: PickedFile[]) => void; count: number }) {
+  const input = useRef<HTMLInputElement>(null);
+  return <>
+    <Button type="button" onClick={() => input.current?.click()}><FolderOpen aria-hidden="true" />{count === 1 ? "Choose the file again" : "Choose the files again"}</Button>
+    <input ref={input} type="file" multiple hidden onChange={event => { if (event.target.files?.length) onFiles(keepCaptures(fromList(event.target.files))); event.target.value = ""; }} />
+  </>;
+}
+
 /**
  * A Matterport space brought over from its link. The link is checked first, so the space is made with the
  * Matterport space's name, and only once the customer confirms they own it or have the owner's permission.
@@ -492,6 +513,7 @@ function LinkForm({ onLink }: { onLink: (link: MatterportLink) => Promise<unknow
     </div>
     {error && <Alert variant="destructive" className="animate-in fade-in slide-in-from-top-1"><CircleAlert aria-hidden="true" /><AlertDescription>{error}</AlertDescription></Alert>}
     <div><Button type="submit" variant="secondary" className="max-sm:w-full" disabled={busy || !allowed || !value.trim()}>{busy ? <><Spinner aria-hidden="true" />Checking the link…</> : "Bring it over"}</Button></div>
+    <p className="text-sm text-muted-foreground">Bringing over many spaces? <a href="/account/import" className="font-medium text-foreground underline underline-offset-4 transition-colors hover:text-foreground/70">Paste a list of links or choose a CSV file</a>.</p>
   </form>;
 }
 
@@ -533,6 +555,8 @@ export default function UploadModal({ open, onClose, uploads, batchKey, onBatch,
 }) {
   const [dragging, setDragging] = useState(false);
   const [reading, setReading] = useState(false);
+  // Files that cannot become a space, said before one is made (and before a free preview is spent on them).
+  const [refused, setRefused] = useState("");
   const dialog = useRef<HTMLDivElement>(null);
   const previous = useRef<HTMLElement | null>(null);
   const batch = uploads.batches.find(item => item.key === batchKey);
@@ -540,14 +564,16 @@ export default function UploadModal({ open, onClose, uploads, batchKey, onBatch,
     track("upload_closed", { phase: batch?.phase ?? "empty", files: batch?.transfers.length ?? 0, paymentOpened: Boolean(batch?.checkoutOpened) });
     onClose();
   }, [batch, onClose]);
-  useEffect(() => { if (open) track("upload_opened", { existing: Boolean(existing) }); }, [open, existing]);
+  useEffect(() => { if (open) { track("upload_opened", { existing: Boolean(existing) }); setRefused(""); } }, [open, existing]);
 
   const receive = useCallback(async (files: PickedFile[]) => {
     const usable = keepCaptures(files);
     const kinds = [...new Set(files.map(item => item.file.name.split(".").pop()?.toLowerCase() ?? ""))].filter(Boolean).slice(0, 10).join(",");
-    track(usable.length ? "files_chosen" : "files_rejected", { count: usable.length, skipped: files.length - usable.length, kinds,
-      bytes: usable.reduce((total, item) => total + item.file.size, 0) });
-    if (!usable.length) return;
+    const documents = !batch && !existing && onlyDocuments(usable.map(item => item.file.name));
+    track(usable.length && !documents ? "files_chosen" : "files_rejected", { count: usable.length, skipped: files.length - usable.length, kinds,
+      bytes: usable.reduce((total, item) => total + item.file.size, 0), ...(documents ? { reason: "documents" } : {}) });
+    setRefused(documents ? documentsRefusal : "");
+    if (!usable.length || documents) return;
     if (batch && openPhases.includes(batch.phase)) uploads.addFiles(batch.key, usable);
     else onBatch(existing ? uploads.startExisting(existing, usable) : await uploads.startNew(usable));
   }, [batch, existing, onBatch, uploads]);
@@ -627,8 +653,10 @@ export default function UploadModal({ open, onClose, uploads, batchKey, onBatch,
             </div>
             <p className="text-lg font-semibold tracking-tight text-balance sm:text-xl">{reading ? "Reading your files…" : dragging ? "Drop to add them" : "Drop capture files or a folder here"}</p>
             <Pickers onFiles={files => void receive(files)} />
-            <p className="max-w-md text-sm text-pretty text-muted-foreground">E57 and Matterport exports, Gaussian splats, 360 photos and video, point clouds and meshes, up to {formatBytes(maxBytes)} per space.
+            {refused && <Alert variant="destructive" className="max-w-md text-left animate-in fade-in slide-in-from-top-1"><CircleAlert aria-hidden="true" /><AlertDescription>{refused}</AlertDescription></Alert>}
+            <p className="max-w-md text-sm text-pretty text-muted-foreground">E57 and Matterport exports, Gaussian splats, 360 photos and video, phone video and photos, point clouds and meshes, up to {formatBytes(maxBytes)} per space.
               {existing ? "" : " The title comes from your file names."}</p>
+            <p className="max-w-md text-xs text-pretty text-muted-foreground">{captureKinds}</p>
             {priceHint && <p className="max-w-md text-sm text-pretty text-muted-foreground">{priceHint}</p>}
           </div>
           {!existing && <>
@@ -649,7 +677,7 @@ export default function UploadModal({ open, onClose, uploads, batchKey, onBatch,
             </div>}
 
             <Status batch={batch} uploads={uploads} total={total} sent={sent} done={done} failed={failed.length} left={left} onClose={close} existing={Boolean(existing)}
-              billing={billing} />
+              billing={billing} onFiles={files => void receive(files)} />
 
             {batch.link && <ul className="overflow-hidden rounded-xl border" aria-label="Matterport space">
               <li className="flex items-center gap-3 px-3 py-3 text-sm sm:px-4">
@@ -797,9 +825,9 @@ function OutputChoice({ batch, uploads }: { batch: Batch; uploads: Uploads }) {
   </FieldSet>;
 }
 
-function Status({ batch, uploads, total, sent, done, failed, left, onClose, existing, billing }: {
+function Status({ batch, uploads, total, sent, done, failed, left, onClose, existing, billing, onFiles }: {
   batch: Batch; uploads: Uploads; total: number; sent: number; done: number; failed: number; left: number | null; onClose: () => void; existing: boolean;
-  billing?: PlanChoice;
+  billing?: PlanChoice; onFiles: (files: PickedFile[]) => void;
 }) {
   const count = batch.transfers.length;
   const files = `${count} ${count === 1 ? "file" : "files"}`;
@@ -818,6 +846,10 @@ function Status({ batch, uploads, total, sent, done, failed, left, onClose, exis
       {plan && <p className={statusText}>{plan.spaces === null ? `You're on pay as you go, so each space you upload adds ${price}.${plans.length > 1 ? " A plan covers a set number of spaces for one price." : ""}`
         : `${plan.name} covers up to ${plan.spaces} spaces for ${price}.`}</p>}
       {batch.note && <Alert role="status"><Info aria-hidden="true" /><AlertDescription className="text-foreground">{batch.note}</AlertDescription></Alert>}
+      {batch.previewSpace && <Button asChild variant="outline" className="group/button w-fit max-w-full">
+        <a href={`/account/spaces/${batch.previewSpace.id}`} onClick={event => { event.preventDefault(); const href = event.currentTarget.href; void uploads.cancel(batch.key).then(() => window.location.assign(href)); }}>
+          <span className="truncate">Open {batch.previewSpace.title}</span>{arrow}</a>
+      </Button>}
       {plans.length > 1 && <PlanPicker plans={plans} selected={plan?.id ?? null} needed={billing?.spaces || 1} name={`plan-${batch.key}`}
         label="How you pay" disabled={batch.preparing} onSelect={id => void uploads.choosePlan(batch.key, id)} />}
       {billing && <EnterpriseNote email={billing.salesEmail} />}
@@ -839,6 +871,8 @@ function Status({ batch, uploads, total, sent, done, failed, left, onClose, exis
 
   if (batch.phase === "uploading" && !count) return <Panel key="empty" icon={<Upload />} title="Add your files"><p className={statusText}>Drop them on this sheet or choose them below.</p></Panel>;
 
+  // Files the browser lost: trying again sends nothing, choosing them again carries on where they stopped.
+  const lost = batch.phase === "uploading" ? batch.transfers.filter(entry => entry.state === "failed" && entry.lost).length : 0;
   if (batch.phase === "uploading") return <Panel key="uploading" icon={failed ? <CircleAlert /> : <Spinner />} title={failed ? `${failed} ${failed === 1 ? "file" : "files"} did not upload` : `Uploading ${files}`}
     tone={failed ? "error" : "default"} wide>
     <div className="grid gap-2">
@@ -848,10 +882,15 @@ function Status({ batch, uploads, total, sent, done, failed, left, onClose, exis
       </p>
       <Meter value={total ? sent / total * 100 : 0} label="Upload progress" active={!failed && sent < total} indicator={failed ? "[&>[data-slot=progress-indicator]]:bg-destructive" : undefined} className="[&_[data-slot=progress]]:h-2" />
     </div>
+    {lost > 0 && <Alert role="status"><Info aria-hidden="true" /><AlertDescription className="text-foreground">{lost === 1
+      ? "Your browser can no longer read one file, so trying again can't send it. Choose the same file again and it carries on where it stopped."
+      : `Your browser can no longer read ${lost} files, so trying again can't send them. Choose the same files again and they carry on where they stopped.`}</AlertDescription></Alert>}
     <OutputChoice batch={batch} uploads={uploads} />
     {failed ? <div className={actions}>
-      {gate ? <Button asChild className="group/button"><a href={gate}>Start hosting{arrow}</a></Button>
+      {gate ? <Button asChild variant="brand" className="group/button"><a href={gate}>Start hosting{arrow}</a></Button>
+        : lost ? <ChooseAgain onFiles={onFiles} count={lost} />
         : <Button type="button" onClick={() => uploads.retry(batch.key)}><RotateCw aria-hidden="true" />Try again</Button>}
+      {lost > 0 && lost < failed && <Button type="button" variant="outline" onClick={() => uploads.retry(batch.key)}><RotateCw aria-hidden="true" />Try the others again</Button>}
       {done > 0 && <Button type="button" variant="ghost" onClick={() => uploads.skipFailed(batch.key)}>Leave {failed === 1 ? "it" : "them"} out</Button>}
     </div> : <p className={hint}>You can close this sheet. Uploads keep going while this page stays open.</p>}
   </Panel>;

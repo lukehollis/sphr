@@ -14,6 +14,8 @@ const SELECTED = 1.3;
 const TEXTURE_SCALE = 4;
 /** How quickly sizes ease toward their targets (per second); higher is snappier. */
 const EASE = 14;
+/** Until the capture mesh can hide tags behind walls, only those this close to the visitor show, in meters. */
+const BESIDE = 4;
 
 type TagRecord = {
   tag: SpaceTag;
@@ -136,7 +138,7 @@ export class TagLayer {
   /** The visitor's choice to see tags or not. */
   setShown(shown: boolean) { this.shown = shown; }
 
-  /** Tags wait out of sight until the capture mesh that hides them behind walls has arrived. */
+  /** Until the capture mesh that hides tags behind walls has arrived, only the tags beside the visitor show. */
   setReady(ready: boolean) { this.ready = ready; }
 
   /** The tag under the raycaster's ray (its camera set), nearest first. */
@@ -161,9 +163,9 @@ export class TagLayer {
    * since each test crosses the whole mesh.
    */
   update(camera: THREE.PerspectiveCamera, viewportHeight: number, view: TagView, delta = 1 / 60, occluders: THREE.Object3D[] = []) {
-    const visible = this.shown && this.ready && !view.hidden && this.records.size > 0 && viewportHeight > 0;
+    const visible = this.shown && !view.hidden && this.records.size > 0 && viewportHeight > 0;
     this.group.visible = visible;
-    // Appearing again (shown after hiding, or the capture arrived) replays the pop.
+    // Appearing again (shown after hiding) replays the pop.
     if (visible && !this.wasVisible) {
       let index = 0;
       for (const record of this.records.values()) { record.appear = -Math.min(index++, 24) * 0.035; record.scale = 0; }
@@ -191,7 +193,8 @@ export class TagLayer {
       record.blocked = this.sight.intersectObjects(occluders, true).length > 0;
     }
     for (const [id, record] of this.records) {
-      const show = record.tag.nodeId ? !view.orbit && view.node === record.tag.nodeId : true;
+      // Until the capture mesh arrives to hide tags behind walls, only those beside the visitor show.
+      const show = record.tag.nodeId ? !view.orbit && view.node === record.tag.nodeId : this.ready || record.head.distanceTo(camera.position) <= BESIDE;
       record.sprite.visible = show;
       if (record.stem) record.stem.visible = show;
       if (!show) continue;

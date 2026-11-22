@@ -2,7 +2,7 @@
 // against local stand-ins for Stripe, Google/Apple/LinkedIn and email. Nothing leaves this machine.
 //   node scripts/test-accounts-routes.mjs
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, scryptSync } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -39,12 +39,13 @@ const teamHook = await listen(async (request, response) => {
   response.statusCode = 204;
   response.end();
 });
-// Matterport's model graph: one space, one combined space made of two models, and nothing else.
+// Matterport's model graph: one space, one combined space made of two models, spaces for lists ("BatchHall01" is "Hall 01"), and nothing else.
 const showcaseSpaces = { MD4iVby1G8k: { root: 'MD4iVby1G8k', name: 'Inside the Great Pyramid', sweeps: 3 }, Combined001: { root: 'Combined999', name: 'Two buildings', sweeps: 4 } };
+const batchSpace = id => /^Batch[A-Za-z]+\d\d$/.test(id ?? '') ? { root: id, name: `${id.slice(5, -2)} ${id.slice(-2)}`, sweeps: 5 } : undefined;
 const showcase = await listen(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
-  const id = JSON.parse(body || '{}').variables?.modelId, space = showcaseSpaces[id];
+  const id = JSON.parse(body || '{}').variables?.modelId, space = showcaseSpaces[id] ?? batchSpace(id);
   response.setHeader('Content-Type', 'application/json');
   // GraphQL answers 200 for a missing model too, with errors in place of data.
   response.end(JSON.stringify(request.url === '/api/mp/models/graph' && space
@@ -123,9 +124,18 @@ function webhook(event, secret = webhookSecret) {
 const location = response => response.headers.get('location');
 const safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 // What a page sends with navigator.sendBeacon: plain text, from the page's own origin.
-const beacon = (browser, events, extra = {}, { origin = base, agent = safari } = {}) => browser.request('/api/steps', { method: 'POST',
-  headers: { Origin: origin, 'Content-Type': 'text/plain;charset=UTF-8', 'User-Agent': agent }, body: JSON.stringify({ events, ...extra }) });
+const beacon = (browser, events, extra = {}, { origin = base, agent = safari, address } = {}) => browser.request('/api/steps', { method: 'POST',
+  headers: { Origin: origin, 'Content-Type': 'text/plain;charset=UTF-8', 'User-Agent': agent, ...(address ? { 'X-Real-IP': address } : {}) }, body: JSON.stringify({ events, ...extra }) });
 const database = () => new DatabaseSync(path.join(state, 'admin.sqlite'));
+/** The files in a zip, by name, after Python's zipfile has checked every checksum. */
+function unzip(bytes) {
+  const script = `import base64, io, json, sys, zipfile
+z = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+assert z.testzip() is None
+print(json.dumps({i.filename: base64.b64encode(z.read(i)).decode() for i in z.infolist()}))`;
+  const files = JSON.parse(execFileSync('python3', ['-I', '-c', script], { input: bytes, maxBuffer: 64 << 20 }).toString());
+  return Object.fromEntries(Object.entries(files).map(([name, data]) => [name, Buffer.from(data, 'base64')]));
+}
 
 async function signInWith(browser, provider, claims, options = {}) {
   const start = await browser.get(`/api/auth/${provider}${options.next ? `?next=${encodeURIComponent(options.next)}` : ''}`);
@@ -197,6 +207,20 @@ try {
   await beacon(dana, [{ name: 'client_error', path: '127.0.0.1/account', props: { kind: 'promise', message: "TypeError: undefined is not an object (evaluating 'top.webkit.messageHandlers.foregroundToBackground.postMessage')" } }]);
   // Every play() of the viewer's handles its refusal; one left unhandled comes from an extension wrapping play().
   await beacon(dana, [{ name: 'client_error', path: '127.0.0.1/account', props: { kind: 'promise', message: 'NotAllowedError: The play method is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.' } }]);
+  // Microsoft's link scanner opens a link shared in Outlook or Teams, and every link on its page, from Azure with an ordinary
+  // Chrome. Its page views are kept, but the errors its cut-off page loads raise are not counted or reported.
+  const scanned = { kind: 'promise', message: 'Object Not Found Matching Id:4, MethodName:update, ParamCount:4' };
+  const cutOff = { kind: 'page', message: 'ChunkLoadError: Failed to load chunk /_next/static/chunks/scanned.js from module 64893', source: 'still failing after a reload' };
+  assert.equal((await beacon(dana, [{ name: 'page_view', path: '127.0.0.1/s/scanned' }, { name: 'client_error', path: '127.0.0.1/s/scanned', props: scanned },
+    { name: 'client_error', path: '127.0.0.1/s/scanned', props: cutOff }], {}, { address: '4.199.143.156' })).status, 204);
+  await beacon(dana, [{ name: 'client_error', path: '127.0.0.1/s/school', props: { ...cutOff, message: 'ChunkLoadError: Failed to load chunk /_next/static/chunks/school.js from module 64893' } }],
+    {}, { address: '208.103.121.106' });
+  {
+    const db = database();
+    const rows = db.prepare("SELECT name, path, props FROM analytics_events WHERE path IN ('127.0.0.1/s/scanned', '127.0.0.1/s/school') ORDER BY id").all();
+    db.close();
+    assert.deepEqual(rows.map(row => [row.name, row.path]), [['page_view', '127.0.0.1/s/scanned'], ['client_error', '127.0.0.1/s/school']]);
+  }
   // Paying in another browser: signing in there still lands on the payment's result.
   assert.equal(location(await new Browser().get('/account?checkout=cs_test_elsewhere')), `/account/login?next=${encodeURIComponent('/account?checkout=cs_test_elsewhere')}`);
   // Someone who opens the agent address in a browser gets directions instead of an error.
@@ -366,6 +390,10 @@ try {
   // ---- Viewer access follows ownership, visibility and billing ----
   assert.equal(location(await anonymous.get(scenePath)), `/account/login?next=${encodeURIComponent(scenePath)}`);
   assert.equal((await alice.get(scenePath)).status, 200, 'owners preview private spaces');
+  const privatePage = await (await alice.get(scenePath)).text();
+  assert.ok(privatePage.includes('noindex') && !privatePage.includes('<h1') && !privatePage.includes('application/ld+json'),
+    "a private space's page carries none of its text for search engines");
+  assert.ok(!(await (await anonymous.get('/sitemap.xml')).text()).includes(reserved), 'and stays out of the sitemap');
   assert.equal((await bob.get(scenePath)).status, 404, 'other customers do not loop through sign-in');
   assert.equal((await bob.request(`/api/admin/scenes/${reserved}/edit`, { method: 'PUT', json: { title: 'Taken', revision: 0 } })).status, 401);
   response = await alice.request(`/api/admin/scenes/${reserved}/edit`, { method: 'PUT', json: { title: 'Riverside studio, 2nd floor', revision: 0 } });
@@ -374,6 +402,34 @@ try {
   // The link follows the title; the space's ID is what stays.
   const renamedPath = (await (await alice.get(`/api/account/spaces/${studio.id}`)).json()).space.scene.path;
   assert.equal(location(await alice.get(scenePath)), renamedPath, 'the old link leads its owner to the current one');
+
+  // ---- Owners keep their own tags, which stand in for the ones the capture came with ----
+  const tagsRoute = `/api/admin/scenes/${reserved}/tags`;
+  const putTags = (who, tags, revision) => who.request(tagsRoute, { method: 'PUT', json: { tags, revision } });
+  const doorTag = { id: 'tag-door', title: ' Front door ', description: 'Built 1902.\r\nSee https://example.org/door.', position: { x: 1, y: 1.4, z: -2 },
+    normal: { x: 0, y: 0, z: 2 }, color: '#E03C31', media: { type: 'image', url: 'https://example.org/door.jpg' }, extra: 'dropped' };
+  assert.equal((await putTags(bob, [doorTag], 0)).status, 401, "only the space's owner edits its tags");
+  assert.equal((await putTags(alice, [{ ...doorTag, title: ' ' }], 0)).status, 400, 'every tag has a title');
+  assert.equal((await putTags(alice, [{ ...doorTag, media: { type: 'link', url: 'http://example.org/' } }], 0)).status, 400, 'media is on https');
+  assert.equal((await putTags(alice, [doorTag, doorTag], 0)).status, 400, 'IDs do not repeat');
+  response = await putTags(alice, [doorTag], 0);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, revision: 1, tags: [{ id: 'tag-door', title: 'Front door', description: 'Built 1902.\nSee https://example.org/door.',
+    position: { x: 1, y: 1.4, z: -2 }, normal: { x: 0, y: 0, z: 1 }, color: '#e03c31', media: { type: 'image', url: 'https://example.org/door.jpg' } }] });
+  assert.equal((await putTags(alice, [], 0)).status, 409, 'a stale revision is refused');
+  assert.match(await (await alice.get(renamedPath)).text(), /Built 1902/, "the viewer is given the owner's tags");
+  response = await putTags(alice, null, 1);
+  assert.deepEqual(await response.json(), { ok: true, revision: 2, tags: null }, "restoring goes back to the capture's own tags");
+  assert.doesNotMatch(await (await alice.get(renamedPath)).text(), /Built 1902/);
+
+  // ---- Downloading everything is for the space's owner and team, and a free preview is kept by hosting it ----
+  const downloadRoute = `/api/admin/scenes/${reserved}/download`;
+  assert.equal((await anonymous.get(downloadRoute)).status, 401);
+  assert.equal((await bob.get(downloadRoute)).status, 401, "only the space's owner and team download it");
+  response = await alice.get(downloadRoute);
+  assert.equal(response.status, 402, 'a free preview downloads once it is hosted');
+  assert.deepEqual(await response.json(), { error: 'Start hosting this space to download everything.', gate: 'publish', plan: `/account/plan?space=${studio.id}` });
+  assert.equal((await alice.request(downloadRoute, { method: 'HEAD' })).status, 402, 'the page asks before it starts a download');
 
   // ---- The result screen asks for payment to publish: a preview stays private until hosting starts ----
   const patchSpace = json => alice.request(`/api/account/spaces/${studio.id}`, { method: 'PATCH', json });
@@ -395,7 +451,7 @@ try {
   const until = new Date(windowEnd).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
   let resultPage = (await (await alice.get(`/account/spaces/${studio.id}`)).text()).replaceAll('<!-- -->', '');
   for (const text of ['Your preview is ready', `Only you can open it, until ${until} (7 days left)`, 'Host it for $1 a month', 'See all plans', `/account/plan?space=${studio.id}`,
-    'Private preview', 'A free preview stays private. Public links and embeds come with hosting.']) assert.ok(resultPage.includes(text), text);
+    'Private preview', 'A free preview stays private. Public links and embeds come with hosting.', 'Downloads come with hosting.']) assert.ok(resultPage.includes(text), text);
   assert.ok(!resultPage.includes('Make a tour or scavenger hunt'), 'tours on a preview start once it is hosted');
   // The result screen's own steps arrive from the page; the steps only the server may report are refused.
   await beacon(alice, [{ name: 'publish_gate_shown', path: `127.0.0.1/account/spaces/${studio.id}`, props: { surface: 'space', left: 7 } },
@@ -425,6 +481,7 @@ try {
   resultPage = (await (await alice.get(`/account/spaces/${studio.id}?checkout=${previewSession.id}`)).text()).replaceAll('<!-- -->', '');
   assert.ok(resultPage.includes('Payment received. This space is hosted now.'), 'back from Checkout, the payment is applied');
   assert.ok(!resultPage.includes('Your preview is ready'), 'and the prompt is gone');
+  assert.ok(resultPage.includes('Download everything') && !resultPage.includes('Downloads come with hosting.'), 'and the space can be downloaded');
   body = await (await alice.get(`/api/account/spaces/${studio.id}`)).json();
   assert.deepEqual([body.space.hosted, body.space.preview, body.space.previewed, body.space.status], [true, null, true, 'ready']);
   assert.equal(subscription.items.data[0].quantity, 1);
@@ -432,6 +489,10 @@ try {
   const publicPath = (await (await alice.get(`/api/account/spaces/${studio.id}`)).json()).space.scene.path;
   assert.equal(publicPath, renamedPath, 'with the same link');
   assert.equal((await anonymous.get(publicPath)).status, 200, 'public spaces open for anyone');
+  const publicPage = (await (await anonymous.get(publicPath)).text()).replaceAll('<!-- -->', '');
+  assert.ok(publicPage.includes('<h1>Riverside studio, 2nd floor</h1>') && publicPage.includes('application/ld+json') && !publicPage.includes('noindex'),
+    'and search engines read them');
+  assert.ok((await (await anonymous.get('/sitemap.xml')).text()).includes(`${base}${publicPath}`), 'they are listed in the sitemap');
 
   // A second space joins the subscription immediately.
   body = await (await alice.post('/api/account/spaces', { title: 'Gallery' })).json();
@@ -570,10 +631,23 @@ try {
   assert.equal((await bob.get(tourLink)).status, 404);
   tourPage = await (await alice.get(tourLink)).text();
   assert.ok(tourPage.includes('Under the window') && tourPage.includes('noindex'), 'the owner previews a private tour, never indexed');
+  assert.ok(!tourPage.includes('<h1') && !tourPage.includes('application/ld+json'), 'nor written out for search engines');
   assert.equal(location(await alice.get(`/t/${hunt.id}/old-title`)), tourLink, 'old titles lead to the current link');
   assert.equal((await alice.request(`/api/account/tours/${hunt.id}`, { method: 'PUT', json: huntBody(1, { public: true }) })).status, 200);
   tourPage = await (await anonymous.get(tourLink)).text();
   assert.ok(tourPage.includes('Find the lamps') && tourPage.includes('Under the window'), 'shared tours open for anyone');
+  tourPage = tourPage.replaceAll('<!-- -->', '');
+  assert.ok(tourPage.includes('<title>Find the lamps, a hunt in Operator hall · SPHR</title>'), 'a hunt is titled by its own name and its space');
+  assert.ok(tourPage.includes('<h1>Find the lamps</h1>') && tourPage.includes('<h2>Under the window</h2>') && tourPage.includes('<p>Look where the light comes in.</p>')
+    && !tourPage.includes('noindex') && tourPage.includes(`<link rel="canonical" href="${base}${tourLink}"/>`), 'its clues are text in the page, for search engines');
+  const tourData = JSON.parse(tourPage.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1]);
+  assert.deepEqual([tourData['@type'], tourData.name, tourData.about['@type'], tourData.about.name], ['WebPage', 'Find the lamps', 'Place', 'Operator hall']);
+  assert.ok(tourData.author.url.startsWith(`${base}/u/`) && tourPage.includes(`Made by <a href="/u/`), 'with its maker');
+  const sitemap = await (await anonymous.get('/sitemap.xml')).text();
+  assert.ok(sitemap.includes(`${base}${tourLink}`) && sitemap.includes(`${base}/s/0a0a0a0a0a01/operator-hall`), 'the sitemap lists shared hunts and public spaces');
+  assert.ok(!sitemap.includes('0a0a0a0a0a02') && !sitemap.includes(ownTour.id), 'and nothing private');
+  const robots = await (await anonymous.get('/robots.txt')).text();
+  assert.ok(robots.includes(`Sitemap: ${base}/sitemap.xml`) && robots.includes('Disallow: /admin') && robots.includes('Allow: /api/scenes/'), robots);
   assert.ok(!(await (await anonymous.get('/s/0a0a0a0a0a01/operator-hall')).text()).includes('Under the window'), "the operator's space itself is unchanged");
   // ---- Class results: players of a shared tour give a name, and its owner sees how far each got ----
   response = await anonymous.post(`/api/tours/${hunt.id}/plays`, { name: '  Ana\u202eR.  ' });
@@ -755,6 +829,60 @@ try {
   assert.equal((await alice.request(`/api/account/tours/${hunt.id}`, { method: 'DELETE', json: {} })).status, 200);
   assert.equal((await anonymous.get(tourLink)).status, 404);
   console.log("Passed: customers' tours and scavenger hunts on their own spaces and the operator's public spaces, saving, sharing, the agent's owner check and spaces taken away.");
+
+  // ---- Downloading everything: the published files as stored, with the owner's tags, details and tours ----
+  response = await alice.request(`/api/account/tours/${ownTour.id}/models`, { method: 'POST', body: tripod, headers: { 'Content-Type': 'model/gltf-binary' } });
+  assert.equal(response.status, 200);
+  const ownModel = (await response.json()).url;
+  const ownExperience = { version: 1, kind: 'tour', effects: [], objects: [
+    { id: 'tripod', name: 'Bronze tripod', source: { kind: 'model', url: ownModel }, position: [0, 0, -3], rotation: [0, 0, 0], scale: [1, 1, 1] },
+    { id: 'amphora', name: 'Red-figure amphora', source: { kind: 'model', url: 'https://models.example/amphora.glb' }, position: [1, 0, -3], rotation: [0, 0, 0], scale: [1, 1, 1] }],
+    stops: [{ id: 'one', title: 'The desk', text: 'Where the river light comes in.', view: { nodeId: node, rotation: { azimuth: 0, polar: 0 } }, objects: ['tripod', 'amphora'], effects: [] }] };
+  response = await alice.request(`/api/account/tours/${ownTour.id}`, { method: 'PUT', json: { revision: 0, title: 'Studio walk', public: false, experience: ownExperience } });
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal((await putTags(alice, [doorTag], 2)).status, 200);
+  assert.equal((await alice.request(`/api/admin/scenes/${reserved}/details`, { method: 'PUT', json: { revision: 0,
+    info: { description: 'A recording studio by the river.', location: 'Riverside', capturedBy: 'Alice' } } })).status, 200);
+  assert.equal((await bob.get(downloadRoute)).status, 401, 'a public space is still downloaded by its owner alone');
+  response = await alice.request(downloadRoute, { method: 'HEAD' });
+  assert.equal(response.status, 200);
+  const announced = Number(response.headers.get('content-length'));
+  assert.ok(announced > 0, 'the page learns the size before the download starts');
+  response = await alice.get(downloadRoute);
+  assert.deepEqual([response.status, response.headers.get('content-type'), response.headers.get('content-disposition'), response.headers.get('cache-control'), response.headers.get('x-accel-buffering')],
+    [200, 'application/zip', 'attachment; filename="riverside-studio-2nd-floor.zip"', 'private, no-store', 'no']);
+  const zipped = Buffer.from(await response.arrayBuffer());
+  assert.equal(zipped.length, announced, 'the download is as long as announced');
+  const download = unzip(zipped);
+  const inFolder = name => download[`riverside-studio-2nd-floor/${name}`];
+  const modelPath = `tour-files/${ownTour.id}/${ownModel.split('/').pop()}`;
+  assert.deepEqual(Object.keys(download).map(name => name.replace('riverside-studio-2nd-floor/', '')),
+    ['README.txt', 'details.json', 'tags.json', `tours/${ownTour.id}.json`, 'bootstrap.json', 'preview.jpg', 'pano/001.jpg', modelPath], 'everything, in one folder, descriptions first');
+  for (const name of ['preview.jpg', 'pano/001.jpg']) assert.ok(inFolder(name).equals(readFileSync(path.join(installed, name))), `${name} comes as it is stored`);
+  assert.ok(inFolder(modelPath).equals(tripod), 'and so do models uploaded to the tour');
+  const exported = JSON.parse(inFolder('bootstrap.json'));
+  assert.doesNotMatch(inFolder('bootstrap.json').toString(), /\/datasets\//, 'the scene file names its files by their paths in the download');
+  assert.ok(inFolder('bootstrap.json').toString().includes('"pano/001.jpg"'));
+  assert.equal(exported.space.title, 'Riverside studio, 2nd floor');
+  assert.deepEqual(exported.space.space_data.tags.map(tag => tag.title), ['Front door'], "with the owner's tags");
+  assert.deepEqual(JSON.parse(inFolder('tags.json')).map(tag => [tag.id, tag.title, tag.media.url]), [['tag-door', 'Front door', 'https://example.org/door.jpg']]);
+  assert.deepEqual(JSON.parse(inFolder('details.json')), { title: 'Riverside studio, 2nd floor', link: `${base}${publicPath}`, visibility: 'public', added: JSON.parse(inFolder('details.json')).added,
+    downloaded: JSON.parse(inFolder('details.json')).downloaded, description: 'A recording studio by the river.', location: 'Riverside', capturedBy: 'Alice' });
+  const exportedTour = JSON.parse(inFolder(`tours/${ownTour.id}.json`));
+  assert.deepEqual([exportedTour.title, exportedTour.kind, exportedTour.link, exportedTour.experience.objects.map(object => object.source.url)],
+    ['Studio walk', 'tour', `${base}/t/${ownTour.id}/studio-walk`, [modelPath, 'https://models.example/amphora.glb']]);
+  assert.ok(!Object.keys(download).some(name => name.includes(guestTour.id)), "tours other people made on the space are theirs, not in the owner's download");
+  const readmeText = inFolder('README.txt').toString();
+  for (const text of ['Riverside studio, 2nd floor', `downloaded on`, `from ${base}${publicPath}`, 'What each file is', 'pano/', 'One equirectangular JPEG image', 'tours/', 'tour-files/',
+    'Files on other websites', 'https://example.org/door.jpg', 'https://models.example/amphora.glb', 'open source, at https://source.example/sphr',
+    'http://localhost:3000/?config=/riverside-studio-2nd-floor/bootstrap.json', 'any web host']) assert.ok(readmeText.toLowerCase().includes(text.toLowerCase()), text);
+  // Downloads that finished leave room for the next.
+  for (let index = 0; index < 3; index++) {
+    response = await aliceLaptop.get(downloadRoute);
+    assert.equal(response.status, 200);
+    assert.equal((await response.arrayBuffer()).byteLength, announced);
+  }
+  console.log('Passed: downloading everything (owner only, after hosting, exact length, files as stored, paths in the scene file, tags, details, tours and their models, README).');
 
   // A job the agent cannot finish waits for an operator instead of guessing.
   body = await (await aliceLaptop.post('/api/account/spaces', { title: 'Odd capture' })).json();
@@ -1008,7 +1136,7 @@ try {
   assert.equal(response.status, 200);
   assert.deepEqual([body.space.status, body.previewDeclined, body.plan], ['unpaid', 'large', 'price_space']);
   assert.match(body.checkout, /^https:\/\/checkout\.example\//);
-  assert.match(body.previewNote, /larger than a free preview holds/);
+  assert.match(body.previewNote, /^A free preview holds up to 3 files and 20 MB, and this capture is 37 GB, so this space starts with payment\.$/, 'it says the limits and what the capture has');
   const hugeSpace = body.space;
   assert.equal(database().prepare('SELECT count(*) AS n FROM preview_grants WHERE user_id=?').get(huge.id).n, 0, 'declining spends nothing');
   response = await huge.person.post(`/api/account/spaces/${hugeSpace.id}/uploads`, { name: 'x.e57', size: 10 });
@@ -1023,9 +1151,11 @@ try {
   assert.equal(response.status, 402);
   assert.equal((await response.json()).gate, 'limit', 'a page or an agent cannot get past the limits');
   assert.equal((await huge.person.post(`/api/account/spaces/${hugeSpace.id}/preview`)).status, 409, 'it already is the preview');
-  // A second space while the preview is spent: back to payment, with nothing more to say about it.
+  // A second space while the preview is spent: back to payment. The preview has not been processed yet, so the sheet points to it.
   body = await (await huge.create('Second')).json();
   assert.deepEqual([body.space.status, body.previewDeclined], ['unpaid', 'used']);
+  assert.deepEqual(body.previewSpace, { id: hugeSpace.id, title: 'Huge E57' });
+  assert.match(body.previewNote, /^Your free preview is “Huge E57”, which has not been processed yet\. Open it to process it for free/);
   response = await huge.person.post(`/api/account/spaces/${body.space.id}/preview`);
   assert.equal(response.status, 409);
   assert.equal((await response.json()).reason, 'used');
@@ -1164,6 +1294,144 @@ try {
   for (const [person, id] of [[mona.person, monaSpace.id], [nadia.person, body.space.id]]) assert.equal((await person.request(`/api/account/spaces/${id}`, { method: 'DELETE', json: {} })).status, 200);
   console.log('Passed: Matterport links: checked against the showcase, the owner\'s permission required, payment and the free preview as for uploads, and the worker given the link.');
 
+  // ---- Many Matterport spaces at once: a list of links, one permission, a queue, and one page that follows them all ----
+  database().prepare('UPDATE preview_grants SET granted=?').run(new Date(Date.now() - 2 * 864e5).toISOString());
+  const ivy = await crowd(10, '203.0.113.80');
+  const addList = (person, json, address = '203.0.113.80') => person.post('/api/account/imports', json, { headers: { 'X-Real-IP': address } });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 3100));
+  response = await addList(ivy.person, { text: 'Ask Sam for the links', permission: true });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /Paste the links to your Matterport spaces/);
+  response = await addList(ivy.person, { links: ['https://my.matterport.com/show/?m=BatchHall01'] });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /own these Matterport spaces or have their owners' permission/, "the owners' permission comes first");
+  response = await addList(ivy.person, { links: Array.from({ length: 201 }, (_, index) => `https://my.matterport.com/show/?m=Batch${String(index).padStart(6, '0')}`), permission: true });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /up to 200 spaces/, 'a list has a size limit');
+  assert.equal((await anonymous.post('/api/account/imports', { links: [pyramid], permission: true })).status, 401);
+  // A CSV file: titles from its name column, Matterport Cloud pages and embed code are read; a repeat and a note are left out.
+  const csv = ['Name,Link', 'Front hall,https://my.matterport.com/show/?m=BatchHall01', ',https://my.matterport.com/models/BatchHall02',
+    'Missing,https://my.matterport.com/show/?m=Private0001', 'Combined,https://my.matterport.com/show/?m=Combined001', 'Again,https://my.matterport.com/show/?m=BatchHall01&play=1',
+    '<iframe src="https://my.matterport.com/show/?m=BatchHall03" allow="xr-spatial-tracking"></iframe>', 'Ask Sam about the attic'].join('\n');
+  response = await addList(ivy.person, { text: csv, permission: true });
+  body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  let list = body.import;
+  assert.equal(body.preview, true, 'the first space of a list is the free preview, as a single link would be');
+  assert.deepEqual(list.items.map(item => [item.modelId, item.title, item.status]), [['BatchHall01', 'Front hall', 'queued'], ['BatchHall02', 'Hall 02', 'waiting'],
+    ['Private0001', 'Missing', 'refused'], ['Combined001', 'Combined', 'refused'], ['BatchHall03', 'Hall 03', 'waiting']],
+    'each space once, titled from the file or named by Matterport, and checked');
+  assert.match(list.items[2].reason, /did not open/);
+  assert.match(list.items[3].reason, /combined space/);
+  assert.deepEqual([list.counts.total, list.counts.refused, list.counts.waiting, list.blocker.kind], [5, 2, 2, 'payment'], 'the others wait for hosting');
+  assert.match(database().prepare('SELECT source FROM customer_spaces WHERE id=?').get(list.items[0].space.id).source, /"permission":"20\d\d-/, 'the permission given once is kept with each space');
+  const listJobs = async prefix => (await (await worker('/api/worker/jobs?status=queued,running')).json()).jobs.filter(item => item.source?.modelId.startsWith(prefix));
+  let listed = await listJobs('BatchHall');
+  assert.deepEqual(listed.map(item => [item.source.modelId, item.preview, item.space.output]), [['BatchHall01', true, 'tour']], 'one space of a list reaches the worker at a time');
+  assert.equal((await bob.get(`/api/account/imports/${list.id}`)).status, 404, "another customer's list is not theirs to see");
+  assert.equal((await bob.post(`/api/account/imports/${list.id}`, { action: 'stop' })).status, 404);
+  assert.equal((await bob.get(`/account/import/${list.id}`)).status, 404);
+  page = (await (await ivy.person.get(`/account/import/${list.id}`)).text()).replaceAll('<!-- -->', '');
+  assert.ok(page.includes('Your free preview of Front hall comes over first. Start hosting to bring over the other 2 spaces.') && page.includes(`/account/plan?import=${list.id}`),
+    'its page says what the rest wait for, with the way to start hosting');
+  assert.ok(page.includes('Waits for hosting to start') && page.includes('This Matterport space did not open') && page.includes('In line for processing'), 'and what each link is doing');
+  page = (await (await ivy.person.get('/account')).text()).replaceAll('<!-- -->', '');
+  assert.ok(page.includes('3 Matterport spaces') && page.includes(`/account/import/${list.id}`), 'the account page leads to the list');
+  assert.ok((await (await ivy.person.get('/account/import')).text()).includes(`/account/import/${list.id}`), 'and so does the form, under the lists');
+  const listMail = await mail.waitFor(message => message.includes('To: crowd10@example.com') && message.includes('Subject: Bringing over 3 Matterport spaces'));
+  assert.ok(listMail.includes('The first is your free private preview') && listMail.includes(`/account/import/${list.id}`), 'one email for the whole list, leading to its page');
+  // Hosting starts from the plan page, and payment comes back to the list.
+  page = (await (await ivy.person.get(`/account/plan?import=${list.id}`)).text()).replaceAll('<!-- -->', '');
+  assert.ok(page.includes('Start hosting to bring over the 2 Matterport spaces waiting on your list') && page.includes('Your Matterport list'));
+  body = await (await ivy.person.post('/api/account/billing/checkout', { import: list.id })).json();
+  const ivySession = [...stripeFake.state.sessions.values()].at(-1);
+  assert.deepEqual([body.url, ivySession.quantity], [ivySession.url, 1], 'Checkout bills the space there is');
+  assert.ok(ivySession.success_url.startsWith(`${base}/account/import/${list.id}?checkout=`), 'and returns to the list');
+  const ivySubscription = stripeFake.state.pay(ivySession.id);
+  page = (await (await ivy.person.get(`/account/import/${list.id}?checkout=${ivySession.id}`)).text()).replaceAll('<!-- -->', '');
+  assert.ok(page.includes('Payment received. The waiting spaces start coming over now.'));
+  list = (await (await ivy.person.get(`/api/account/imports/${list.id}`)).json()).import;
+  assert.deepEqual([list.hosting, list.blocker.kind, list.items[1].status, list.items[1].ahead, list.items[1].space], [true, 'turn', 'waiting', 0, null],
+    'the next waits for its turn, with no space made yet');
+  const finishListed = async (job, outcome) => {
+    assert.equal((await worker(`/api/worker/jobs/${job.id}`, { action: 'claim', worker: 'route-test' })).status, 200);
+    return worker(`/api/worker/jobs/${job.id}`, outcome === 'ready' ? { action: 'complete', message: 'Brought over 5 photos.', scene: { sceneId: job.sceneId, titleSlug: 'hall',
+      scenePath: `/s/${job.sceneId}/hall`, slug: job.slug, title: job.space.title, bootstrapUrl: `/datasets/matterport/${job.slug}/bootstrap.json`,
+      thumbnail: `/datasets/matterport/${job.slug}/preview.jpg` } } : { action: 'fail', message: outcome });
+  };
+  let finished = await finishListed(listed[0], 'ready');
+  assert.equal(finished.status, 200, await finished.text());
+  list = (await (await ivy.person.get(`/api/account/imports/${list.id}`)).json()).import;
+  assert.deepEqual(list.items.map(item => item.status), ['ready', 'queued', 'refused', 'refused', 'waiting'], 'a space finished lets the next one start');
+  assert.equal(list.items[0].space.path, `/s/${listed[0].sceneId}/hall`, 'a ready space opens from the list');
+  assert.equal(ivySubscription.items.data[0].quantity, 2, 'each space joins pay as you go as it comes over');
+  // The day's submissions: a list uses 15 of the account's 20, then its spaces keep their place until the next day.
+  const ivySubmits = `account-submit:${createHash('sha256').update(ivy.id).digest('hex')}`;
+  database().prepare('UPDATE login_limits SET attempts=15 WHERE key=?').run(ivySubmits);
+  listed = await listJobs('BatchHall');
+  assert.deepEqual(listed.map(item => item.source.modelId), ['BatchHall02']);
+  finished = await finishListed(listed[0], 'This Matterport space did not open. Make it public or unlisted on Matterport, then process it again.');
+  assert.equal(finished.status, 200, await finished.text());
+  list = (await (await ivy.person.get(`/api/account/imports/${list.id}`)).json()).import;
+  assert.deepEqual([list.blocker.kind, list.items[1].status, list.items[4].status], ['daily', 'failed', 'waiting'], 'the next waits for the day');
+  assert.ok(list.items[4].after > new Date().toISOString() && list.blocker.until === list.items[4].after, 'and says when it starts');
+  assert.equal((await listJobs('BatchHall')).length, 0);
+  page = (await (await ivy.person.get(`/account/import/${list.id}`)).text()).replaceAll('<!-- -->', '');
+  assert.ok(page.includes('Up to 15 spaces start each day, so the next one starts after') && page.includes('Starts after'), 'its page says which spaces wait, and until when');
+  assert.ok(page.includes('This Matterport space did not open. Make it public or unlisted'), 'a space that stopped says why');
+  database().prepare('UPDATE login_limits SET attempts=2 WHERE key=?').run(ivySubmits);
+  await settle();
+  list = (await (await ivy.person.get(`/api/account/imports/${list.id}`)).json()).import;
+  assert.equal(list.items[4].status, 'queued', 'once the day has room the list goes on');
+  listed = await listJobs('BatchHall');
+  finished = await finishListed(listed[0], 'ready');
+  assert.equal(finished.status, 200, await finished.text());
+  list = (await (await ivy.person.get(`/api/account/imports/${list.id}`)).json()).import;
+  assert.ok(list.finished, 'the list is done when every space is ready or needs attention');
+  assert.deepEqual([list.counts.ready, list.counts.failed, list.counts.refused], [2, 1, 2]);
+  const doneMail = await mail.waitFor(message => message.includes('To: crowd10@example.com') && message.includes('Subject: Your Matterport spaces are here, 1 needs attention'));
+  assert.ok(doneMail.includes('2 of 3 spaces are ready') && doneMail.includes('Hall 02') && doneMail.includes(`/account/import/${list.id}`), 'one email when the list is done');
+  assert.ok(!mail.messages.some(message => message.includes('To: crowd10@example.com') && /Subject: (?:Hall 0\d|Front hall) (?:is ready|needs attention)|Subject: Processing started/.test(message)),
+    'and none for each space of the list');
+  // A second list: a space already brought over is left out, and links can be taken off before they start.
+  body = await (await addList(ivy.person, { links: ['https://my.matterport.com/show/?m=BatchHall01', { url: 'https://my.matterport.com/show/?m=BatchWing01', title: 'Annex' },
+    'https://my.matterport.com/show/?m=BatchWing02', 'https://my.matterport.com/show/?m=BatchWing03'], permission: true })).json();
+  list = body.import;
+  assert.deepEqual(list.items.map(item => [item.title, item.status, item.reason]), [['Front hall', 'refused', 'Already in your spaces.'], ['Annex', 'queued', null],
+    ['Wing 02', 'waiting', null], ['Wing 03', 'waiting', null]], 'a space the account has is not brought over twice');
+  assert.equal(list.items[0].space.status, 'ready', 'and leads to the space it has');
+  body = await (await ivy.person.post(`/api/account/imports/${list.id}`, { action: 'skip', item: list.items[2].id })).json();
+  assert.equal(body.import.items[2].status, 'skipped');
+  assert.equal((await ivy.person.post(`/api/account/imports/${list.id}`, { action: 'skip', item: list.items[2].id })).status, 409);
+  assert.equal((await ivy.person.post(`/api/account/imports/${list.id}`, { action: 'skip', item: list.items[1].id })).status, 409, 'a space on its way stays');
+  body = await (await ivy.person.post(`/api/account/imports/${list.id}`, { action: 'stop' })).json();
+  assert.deepEqual(body.import.items.map(item => item.status), ['refused', 'queued', 'skipped', 'skipped'], 'stopping takes off every link still waiting');
+  assert.equal((await ivy.person.request(`/api/account/spaces/${list.items[1].space.id}`, { method: 'DELETE', json: {} })).status, 200);
+  await settle();
+  list = (await (await ivy.person.get(`/api/account/imports/${list.id}`)).json()).import;
+  assert.ok(list.finished && list.counts.deleted === 1, 'a list whose only space was deleted is done');
+  assert.equal(mail.messages.filter(message => message.includes('To: crowd10@example.com') && message.includes('Subject: Your Matterport spaces are here')).length, 1,
+    'and ends without another email');
+  // A full plan holds a list back until the plan has room.
+  const jun = await crowd(11, '203.0.113.81');
+  body = await (await jun.person.post('/api/account/billing/checkout', { plan: 'price_starter' })).json();
+  const junSession = [...stripeFake.state.sessions.values()].at(-1);
+  stripeFake.state.pay(junSession.id);
+  assert.equal((await webhook({ id: 'evt_jun', type: 'checkout.session.completed', data: { object: { id: junSession.id, object: 'checkout.session' } } })).status, 200);
+  for (let index = 1; index <= 6; index++) assert.equal((await jun.create(`Jun ${index}`)).status, 200);
+  body = await (await addList(jun.person, { links: ['https://my.matterport.com/show/?m=BatchRoom01', 'https://my.matterport.com/show/?m=BatchRoom02'], permission: true }, '203.0.113.81')).json();
+  list = body.import;
+  assert.deepEqual([body.preview, list.blocker.kind, list.blocker.spaces, list.items[0].status, list.items[0].space], [false, 'plan', 6, 'waiting', null], 'a full plan holds the list');
+  page = (await (await jun.person.get(`/account/import/${list.id}`)).text()).replaceAll('<!-- -->', '');
+  assert.ok(page.includes('Your plan covers 6 spaces and all of them are in use. Change plans to bring over the other 2 spaces.') && page.includes('Waits for room in your plan'));
+  assert.equal((await jun.person.post('/api/account/billing/plan', { plan: 'price_pro' })).status, 200);
+  await settle();
+  list = (await (await jun.person.get(`/api/account/imports/${list.id}`)).json()).import;
+  assert.deepEqual([list.items[0].status, list.items[1].status, list.blocker.kind], ['queued', 'waiting', 'turn'], 'room in the plan lets it go on');
+  assert.equal((await jun.person.post(`/api/account/imports/${list.id}`, { action: 'stop' })).status, 200);
+  assert.equal((await jun.person.request(`/api/account/spaces/${list.items[0].space.id}`, { method: 'DELETE', json: {} })).status, 200);
+  console.log('Passed: lists of Matterport links: a CSV or pasted list read once per space and checked, one permission, the free preview and payment as for single links, one space at a time, the day\'s submissions and a full plan holding a list back with the reason shown, one email per list, and taking links off.');
+
   // ---- Password reset signs out every session ----
   assert.equal((await anonymous.post('/api/account/password/forgot', { email: 'nobody@example.com' })).status, 200, 'no account enumeration');
   assert.equal((await anonymous.post('/api/account/password/forgot', { email: 'alice@example.com' })).status, 200);
@@ -1228,6 +1496,8 @@ try {
   assert.ok(!about("Error in a visitor's browser").some(item => item.description.includes('window.ethereum')), 'injected scripts are not reported');
   assert.ok(!about("Error in a visitor's browser").some(item => item.description.includes('messageHandlers')), 'Safari extension channels are not reported');
   assert.ok(!about("Error in a visitor's browser").some(item => item.description.includes('play method')), 'autoplay refusals are not reported');
+  assert.ok(!about("Error in a visitor's browser").some(item => item.description.includes('scanned.js')), 'link scanners\' errors are not reported');
+  assert.ok(about("Error in a visitor's browser").some(item => item.description.includes('school.js')), 'a school network\'s are');
   assert.equal(about('New account', 'Email', 'dana@example.com')[0].fields['Came from'], 'newsletter, news.ycombinator.com/item, launch', 'the sign-up notice says where they came from');
   assert.equal(about('Space created', 'Title', 'Riverside studio').length, 1);
   assert.equal(about('Scavenger hunt started', 'Account', 'alice@example.com').length, 1, 'the operator hears about new tours');
@@ -1252,8 +1522,14 @@ try {
     [['Starter', 'Pro'], ['Pro', 'Pay as you go']]);
   assert.match(about('Plan changed', 'Account', 'grace@example.com')[1].fields.To, /^Pay as you go, \$1\.00 a month per space$/);
 
+  assert.equal(about('Matterport list to bring over', 'Account', 'crowd10@example.com').length, 2, 'the team hears of each list once');
+  assert.equal(about('Matterport list to bring over', 'Account', 'crowd10@example.com')[0].fields.Status, 'Free preview first, the rest wait for hosting');
+  assert.equal(about('Matterport list brought over', 'Account', 'crowd10@example.com').length, 1, 'and once when one is done');
+  assert.deepEqual([about('Matterport list brought over', 'Account', 'crowd10@example.com')[0].fields.Ready, about('Matterport list brought over', 'Account', 'crowd10@example.com')[0].fields['Need attention']], ['2', '1']);
+  assert.equal(about('Space created', 'Account', 'crowd10@example.com').length + about('Space ready', 'Account', 'crowd10@example.com').length, 0, 'not for each space of a list');
+  assert.equal(about('Space needs attention', 'Account', 'crowd10@example.com').length, 1, 'but a space of a list that needs attention is still told');
   console.log('Passed: operator notifications for sign-ups, spaces, submissions, processing and billing changes.');
-  console.log('Passed: email sign-up and verification, password login and reset, Google/Apple/LinkedIn sign-in with state, PKCE, nonce and account linking, Checkout and webhook billing with per-space quantities and plans, plan changes and full plans, pausing and resuming hosting, resumable uploads, customer isolation, owner-only private viewing and editing, the worker API, and the agent runner with credential isolation.');
+  console.log('Passed: email sign-up and verification, password login and reset, Google/Apple/LinkedIn sign-in with state, PKCE, nonce and account linking, Checkout and webhook billing with per-space quantities and plans, plan changes and full plans, pausing and resuming hosting, resumable uploads, customer isolation, owner-only private viewing and editing (titles and tags), the worker API, and the agent runner with credential isolation.');
 } catch (error) {
   console.error(appLog.split('\n').slice(-60).join('\n'));
   throw error;

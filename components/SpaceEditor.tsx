@@ -71,7 +71,7 @@ export default function SpaceEditor({ scene: initialScene, edits: initialEdits, 
     onTags: (tags: SpaceTag[], reason: string | null) => { setImported(tags); setTagIssue(reason); },
     // A tag clicked in the space opens it in the Tags tab.
     onTagSelect: ((id) => { if (!id) return; setTab('tags'); tagHandle.current?.select(id); }) as RuntimeCallbacks['onTagSelect'],
-    onTagPlace: ((spot) => tagHandle.current?.place(spot)) as RuntimeCallbacks['onTagPlace']
+    onTagPlace: ((spot, loading) => tagHandle.current?.place(spot, loading)) as RuntimeCallbacks['onTagPlace']
   }), []);
   const detailsDirty = title !== scene.title
     || (Object.keys(fields) as (keyof Fields)[]).some(key => form[key] !== fieldsOf(saved.info)[key]);

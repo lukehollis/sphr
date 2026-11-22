@@ -18,6 +18,7 @@ import type { TourView } from "@/lib/server/user-tours";
 import { accountNav } from "@/lib/account-nav";
 import type { ProfileCard, SharedTour } from "@/lib/server/profiles";
 import type { Plan } from "@/lib/server/billing";
+import type { ImportSummary } from "@/lib/server/imports";
 import { formatMoney, formatPeriod } from "@/lib/price";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -28,6 +29,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "@/components/ui/item";
 import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 export const legalLinks = [{ href: "/pricing", label: "Pricing" }, { href: "/terms", label: "Terms" }, { href: "/privacy", label: "Privacy" }];
@@ -248,6 +250,17 @@ function PreviewBar({ spaces }: { spaces: SpaceView[] }) {
   return null;
 }
 
+/** Lists of Matterport spaces still coming over, each with a link to its progress page. */
+function ImportsBar({ imports }: { imports: ImportSummary[] }) {
+  const open = imports.filter(item => !item.finished);
+  if (!open.length) return null;
+  return <div className="mb-4 grid gap-3">{open.map(item => <Callout key={item.id} role="status" tone="brand" icon={<Spinner />}
+    action={<Button asChild variant="outline" className="group/button"><a href={`/account/import/${item.id}`}>Follow the progress<ArrowRight aria-hidden="true" className="transition-transform group-hover/button:translate-x-0.5" /></a></Button>}>
+    <p>Bringing over <strong>{item.total} Matterport {item.total === 1 ? "space" : "spaces"}</strong>. {item.ready} ready, {item.working + item.waiting} on the way
+      {item.failed ? `, ${item.failed} ${item.failed === 1 ? "needs" : "need"} attention` : ""}.</p>
+  </Callout>)}</div>;
+}
+
 function batchLine(batch: Batch) {
   const count = batch.transfers.length;
   const total = batch.transfers.reduce((sum, item) => sum + item.size, 0);
@@ -269,6 +282,8 @@ function SpaceCard({ space, batch, onOpenBatch, index }: { space: SpaceView; bat
   const status = spaceStatus(space);
   const files = space.uploads.filter(upload => upload.status === "complete");
   const bytes = files.reduce((sum, upload) => sum + upload.size, 0);
+  const unfinished = space.uploads.filter(upload => upload.status === "uploading");
+  const stalled = unfinished.filter(upload => upload.stalled).length;
 
   if (batch && batchActive(batch)) {
     const { tag, line, percent } = batchLine(batch);
@@ -287,14 +302,18 @@ function SpaceCard({ space, batch, onOpenBatch, index }: { space: SpaceView; bat
   const ready = space.status === "ready" && space.scene && (space.hosted || previewing);
   let line = `Added ${shortDate(space.created)}`;
   if (space.status === "unpaid") line = "Complete payment to start uploading";
-  else if (space.status === "draft") line = space.source ? "Matterport space, ready to process" : files.length ? `${files.length} ${files.length === 1 ? "file" : "files"}, ${formatBytes(bytes)}` : "No files yet";
+  else if (space.status === "draft") line = space.source ? "Matterport space, ready to process"
+    : stalled ? `${stalled} ${stalled === 1 ? "file" : "files"} did not finish uploading. Open the space to choose ${stalled === 1 ? "it" : "them"} again`
+    : files.length ? `${files.length} ${files.length === 1 ? "file" : "files"}, ${formatBytes(bytes)}` : "No files yet";
   else if (space.status === "queued") line = "Waiting for an agent";
   else if (space.status === "processing") line = space.job?.progress ?? "An agent is working on it";
   else if (space.status === "failed") line = space.message?.split("\n")[0] ?? "Processing could not finish";
   else if (previewing && space.status === "ready") line = `Free preview, private to you${space.preview?.daysLeft ? `. ${space.preview.daysLeft} ${space.preview.daysLeft === 1 ? "day" : "days"} left` : ""}`;
   else if (!space.hosted && space.preview?.expired) line = "Preview ended. Start hosting to bring it back";
   else if (!space.hosted) line = "Offline until billing restarts";
-  const tag = status === "draft" ? space.source ? "Ready to process" : "Add files" : status === "queued" ? "In the queue"
+  // A draft whose files all arrived is waiting for its owner to start processing (a page that broke after the upload never counted down).
+  const tag = status === "draft" ? space.source ? "Ready to process" : stalled ? "Upload stopped" : files.length && !unfinished.length ? "Ready to process" : "Add files"
+    : status === "queued" ? "In the queue"
     : previewing && space.status === "ready" ? "Private preview" : !space.hosted && space.preview?.expired ? "Preview ended" : undefined;
 
   const media = <>
@@ -391,10 +410,11 @@ function LinkedAgents({ initial }: { initial: AgentToken[] }) {
   </Section>;
 }
 
-export default function AccountDashboard({ account: initialAccount, spaces: initial, plans, notice, fromCheckout, openUpload = false, brand, agents = [], tours = [], following = [] }:
+export default function AccountDashboard({ account: initialAccount, spaces: initial, plans, notice, fromCheckout, openUpload = false, brand, agents = [], tours = [], following = [], imports = [] }:
   { account: AccountView; spaces: SpaceView[]; plans: Plan[]; notice?: string; fromCheckout?: boolean;
     /** Arrived from "Upload a capture" on another page: the upload sheet opens at once. */ openUpload?: boolean;
-    brand: string; agents?: AgentToken[]; tours?: TourView[]; following?: FollowingTour[] }) {
+    brand: string; agents?: AgentToken[]; tours?: TourView[]; following?: FollowingTour[];
+    /** Lists of Matterport spaces the account is bringing over. */ imports?: ImportSummary[] }) {
   const [spaces, setSpaces] = useState(initial);
   const [account, setAccount] = useState(initialAccount);
   const [error, setError] = useState("");
@@ -529,6 +549,7 @@ export default function AccountDashboard({ account: initialAccount, spaces: init
       </Callout>}
       <BillingBar account={account} spaces={spaces} plans={plans} />
       <PreviewBar spaces={spaces} />
+      <ImportsBar imports={imports} />
 
       {spaces.length || pending.length ? <section aria-label="Spaces" className={cn(tileGrid, "mt-2")}>
         <div className="min-w-0 animate-rise"><button type="button" onClick={openFresh} disabled={blocked}

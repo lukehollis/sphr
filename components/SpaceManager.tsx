@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, Globe, Link2, Lock, Pencil, Plus, Route, Sparkles, Trash2, Upload } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, CircleAlert, CircleCheck, Download, Globe, Link2, Lock, Pencil, Plus, Route, Sparkles, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { accountRequest } from "./AccountAuth";
 import { googleEvent, track } from "./Analytics";
-import { accountNav, legalLinks, spaceStatus } from "./AccountDashboard";
+import { accountNav, Callout, legalLinks, spaceStatus } from "./AccountDashboard";
 import SiteHeader from "./site/SiteHeader";
 import { SectionHeader, SiteFooter, StatusMark } from "./site/Chrome";
 import { PageHeader, SiteMain, SiteShell } from "./site/Page";
@@ -129,6 +129,7 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
   const [error, setError] = useState("");
   const [message, setMessage] = useState(notice ?? "");
   const [modal, setModal] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [batchKey, setBatchKey] = useState<string | null>(null);
   const notes = useRef<HTMLTextAreaElement>(null);
   // A free preview is private to its owner, and usable until its window ends.
@@ -138,6 +139,8 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
   const usable = space.hosted || previewing;
   const editable = ["draft", "failed", "ready"].includes(space.status) && usable;
   const complete = space.uploads.filter(upload => upload.status === "complete");
+  // Uploads no page is sending any more: they are offered again or removed, not listed as uploading for good.
+  const stalled = space.uploads.filter(upload => upload.stalled);
 
   const refresh = useCallback(async () => {
     const result = await getJson(`/api/account/spaces/${space.id}`).catch(() => undefined);
@@ -185,6 +188,16 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
     try { await accountRequest(`/api/account/uploads/${id}`, undefined, "DELETE"); await refresh(); }
     catch (failure) { setError((failure as Error).message); }
   }
+  /** Removes every upload that stopped, so the space can start over or be processed with the files that arrived. */
+  async function removeStalled() {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      for (const upload of stalled) await accountRequest(`/api/account/uploads/${upload.id}`, undefined, "DELETE");
+      await refresh();
+      setMessage(complete.length ? "The unfinished files are removed. You can process the rest or add files." : "The unfinished files are removed. Add your files to start over.");
+    } catch (failure) { setError((failure as Error).message); await refresh(); }
+    finally { setBusy(false); }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true); setError(""); setMessage("");
@@ -224,6 +237,24 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
     : space.hosted || space.status === "unpaid" || previewing ? (link ? describeLink : describe)[space.status] : "This space is offline because billing ended.";
   const status = spaceStatus(space);
   const gate = previewing && space.status === "ready" && space.scene ? <PublishGate space={space} plans={plans} /> : null;
+  // A free preview is kept by hosting it, so it downloads once hosted.
+  const downloadable = space.hosted || !space.previewed;
+  async function downloadEverything() {
+    const url = `/api/admin/scenes/${space.scene!.sceneId}/download`;
+    setDownloading(true); setError(""); setMessage("");
+    try {
+      // Asked first, so a refusal shows here instead of as a failed download.
+      const check = await fetch(url, { method: "HEAD", credentials: "same-origin", cache: "no-store" });
+      if (!check.ok) throw new Error(check.status === 402 ? "Start hosting this space to download everything."
+        : check.status === 401 ? "Sign in again to download this space."
+        : check.status === 429 ? "Other downloads are still running. Try again when they finish."
+        : "This space's files are unavailable right now. Try again in a few minutes.");
+      const bytes = Number(check.headers.get("content-length"));
+      window.location.assign(url);
+      setMessage(bytes > 0 ? `Your download has started. It is ${formatBytes(bytes)}.` : "Your download has started.");
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setDownloading(false); }
+  }
   async function startPreview() {
     setBusy(true); setError(""); setMessage("");
     try {
@@ -316,13 +347,21 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
               <p className="text-sm text-pretty text-muted-foreground">Or drop files or a folder anywhere on this page. {previewing
                 ? `A free preview holds up to ${preview!.files} files and ${formatBytes(preview!.bytes)}.` : `Up to ${formatBytes(account.maxSpaceBytes)} per space.`}</p>
             </div>}
+            {stalled.length > 0 && !uploading && <Callout role="status" tone="warning" icon={<TriangleAlert />} className="mb-4"
+              action={<div className="flex flex-col gap-2 sm:flex-row">
+                {editable && <Button type="button" variant="outline" onClick={openUploads}>{stalled.length === 1 ? "Choose the file again" : "Choose the files again"}</Button>}
+                <Button type="button" variant="ghost" disabled={busy} onClick={() => void removeStalled()}>{`Remove ${stalled.length === 1 ? "it" : "them"} and start over`}</Button>
+              </div>}>
+              <p>{`${stalled.length === 1 ? "1 file" : `${stalled.length} files`} started uploading on ${previewDate(stalled[0].created)} and never finished. `
+                + `Choose the same ${stalled.length === 1 ? "file" : "files"} again and ${stalled.length === 1 ? "it carries" : "they carry"} on, or remove ${stalled.length === 1 ? "it" : "them"} to start over.`}</p>
+            </Callout>}
             {space.uploads.length > 0 ? <ul className="mb-6 divide-y rounded-xl border bg-card shadow-xs" aria-label="Uploaded files">{space.uploads.map(upload => {
               const Icon = fileIcon(upload.name);
               return <li key={upload.id} className="flex items-center gap-3 px-3 py-2.5 text-sm animate-in fade-in sm:px-4">
                 <span className="grid size-9 shrink-0 place-items-center rounded-md border bg-muted/50 text-muted-foreground" aria-hidden="true"><Icon className="size-4" /></span>
                 <span className="grid min-w-0 flex-1 gap-0.5">
                   <span className="font-medium [overflow-wrap:anywhere]">{upload.name}</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">{formatBytes(upload.size)}{upload.status === "uploading" ? ", incomplete" : ""}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">{formatBytes(upload.size)}{upload.stalled ? ", stopped" : upload.status === "uploading" ? ", incomplete" : ""}</span>
                 </span>
                 {(editable || upload.status === "uploading") && <RemoveUpload name={upload.name} onConfirm={() => void remove(upload.id)} />}
               </li>;
@@ -359,7 +398,8 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
               </ToggleGroupItem>)}
             </ToggleGroup>
             <p className="text-xs text-muted-foreground">{previewing ? "A free preview stays private. Public links and embeds come with hosting."
-              : space.scene.public ? "Anyone with the link can open it." : "Only you can open it while it is private."}</p>
+              : space.scene.public ? "Anyone with the link can open it. To put it on a website, open the space and choose Share for a link or embed code that starts at the view you pick."
+              : "Only you can open it while it is private."}</p>
             {!previewing && <div className="flex items-start gap-2.5 pt-1">
               <Checkbox id="builders" className="mt-0.5" checked={space.scene.builders} disabled={busy || !space.hosted}
                 onCheckedChange={value => {
@@ -375,6 +415,13 @@ export default function SpaceManager({ space: initial, account, brand, plans = [
             {((usable || !space.previewed) || space.hosted) && <Separator className="my-1" />}
             {(usable || !space.previewed) && <Button asChild variant="outline" className="w-full justify-start"><a href={`/account/spaces/${space.id}/edit`}><Pencil aria-hidden="true" />Edit title and start view</a></Button>}
             {space.hosted && <Button asChild variant="outline" className="w-full justify-start"><a href={`/account/tours/new?scene=${space.scene.sceneId}`}><Route aria-hidden="true" />Make a tour or scavenger hunt</a></Button>}
+          </AsideCard>}
+          {space.scene && <AsideCard title="Keep a copy" delay={150}>
+            <p className="text-pretty text-muted-foreground">Download everything in this space as one zip file. Its photos, mesh or splats come as they are stored, with its tours, tags and details
+              and a README that says what each file is.</p>
+            <Button type="button" variant="outline" className="w-full justify-start" disabled={downloading || !downloadable} onClick={() => void downloadEverything()}>
+              {downloading ? <Spinner aria-hidden="true" /> : <Download aria-hidden="true" />}{downloading ? "Preparing…" : "Download everything"}</Button>
+            {!downloadable && <p className="text-xs text-muted-foreground">Downloads come with hosting.</p>}
           </AsideCard>}
           <AsideCard title="Settings" delay={170}>
             {!space.scene && space.status !== "processing" && <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void patch({ title: new FormData(event.currentTarget).get("title") }, "Title saved."); }}>

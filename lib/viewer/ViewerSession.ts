@@ -116,12 +116,13 @@ export class ViewerSession {
         },
         onObjectSelect: id => this.callbacks.onObjectSelect?.(id),
         onObjectTransform: (id, transform) => this.callbacks.onObjectTransform?.(id, transform),
-        onContextLost: details => this.callbacks.onContextLost?.(details),
+        onContextLost: (details, loop) => this.callbacks.onContextLost?.(details, loop),
+        onPartMissing: (part, details) => this.callbacks.onPartMissing?.(part, details),
         onXrAction: id => this.callbacks.onXrAction?.(id),
         onContextRestored: details => this.callbacks.onContextRestored?.(details),
         onTagHover: this.callbacks.onTagHover ? hover => this.callbacks.onTagHover?.(hover) : undefined,
         onTagSelect: id => this.callbacks.onTagSelect?.(id),
-        onTagPlace: spot => this.callbacks.onTagPlace?.(spot)
+        onTagPlace: (spot, loading) => this.callbacks.onTagPlace?.(spot, loading)
       });
       if (this.editing) stage.three.setEditing(true);
       if (!this.tagsShown) stage.three.setTagsShown(false);
@@ -273,6 +274,7 @@ export class ViewerSession {
   cameraView() { return this.active?.three?.cameraView() ?? null; }
   showEarth(range?: number) { return this.active?.three?.showEarth(range) ?? Promise.resolve(false); }
   aimFrom(nodeId: string, point: [number, number, number]) { return this.active?.three?.aimFrom(nodeId, point) ?? null; }
+  nodePosition(nodeId: string) { return this.active?.three?.nodePosition(nodeId) ?? null; }
   captureView() { return this.active?.three?.captureView() ?? null; }
   setNavigationHidden(hidden: boolean) { this.active?.three?.setNavigationHidden(hidden); }
   requestHint() { this.active?.three?.requestHint(); }

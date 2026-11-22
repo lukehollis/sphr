@@ -40,7 +40,8 @@ export type TagEditorHandle = {
   /** A tag was clicked in the space. */
   select: (id: string | null) => void;
   /** Where the click after placement put a tag (null: nothing to stand on). */
-  place: (spot: TagSpot | null) => void;
+  /** Where the visitor clicked to place a tag; `loading` while the capture that holds tags is still arriving. */
+  place: (spot: TagSpot | null, loading?: boolean) => void;
 };
 
 type Saved = { tags: SpaceTag[] | null; revision: number };
@@ -106,8 +107,9 @@ export default function TagEditor({ sceneId, saved: initialSaved, imported, issu
       if (!id || !tags.some(tag => tag.id === id)) return;
       setSelected(id);
     },
-    place: (spot) => {
+    place: (spot, loading) => {
       if (!placing) return;
+      if (loading) { toast("The space’s 3D model is still loading", { description: "Click again in a moment." }); return; }
       if (!spot) { toast("Nothing to stand on there", { description: "Click a wall, floor or object in the space." }); return; }
       if (placing.mode === "move") {
         const { position, normal, nodeId } = spot;

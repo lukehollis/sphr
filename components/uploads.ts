@@ -23,7 +23,22 @@ export type Transfer = {
   gate?: string;
   /** The server's record, once the upload has started. */
   uploadId?: string;
+  /** The browser can no longer read the file it was given, so only choosing the file again can carry on. */
+  lost?: boolean;
 };
+
+/** Said when the browser lost a chosen file: retrying the same handle cannot work, choosing the file again resumes it. */
+export const lostFileMessage = "Your browser can no longer read this file. Choose it again and the upload carries on where it stopped.";
+
+/**
+ * Whether the browser can still read the file at `at`. A file moved, renamed or deleted after it was chosen, or one
+ * whose handle Safari dropped, fails every chunk the same way, as a network error, so the retries only waited.
+ */
+export async function readable(file: Blob, at = 0) {
+  const start = Math.max(0, Math.min(at, file.size - 1));
+  try { await file.slice(start, start + 1).arrayBuffer(); return true; }
+  catch { return false; }
+}
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 /** Resolves when the browser is back online, or after a minute in case it never says so. */
@@ -94,6 +109,7 @@ async function sendFile(uploadId: string, url: string, chunkSize: number, file: 
       update({ sent: offset, state: "uploading" });
     } catch (failure) {
       if ((failure as { final?: boolean }).final) throw failure;
+      if (!(await readable(file, offset))) throw Object.assign(new Error(lostFileMessage), { final: true, lost: true });
       update({ state: "retrying" });
       // Time offline (a train tunnel, a laptop asleep) does not count against the file.
       if (navigator.onLine === false) await online();
@@ -176,12 +192,15 @@ export function titleFromFiles(files: PickedFile[], now = new Date()) {
   if (folder && meaningful(folder)) return tidy(folder).slice(0, 200);
   const names = files.map(item => baseName(item.file.name));
   if (names.length) {
-    // The largest file is usually the capture itself; the rest are sidecars.
-    const main = baseName([...files].sort((a, b) => b.file.size - a.file.size)[0].file.name);
+    const sorted = [...files].sort((a, b) => b.file.size - a.file.size);
+    // One file, or a capture much larger than its sidecars (a mesh with its .mtl and textures), names the space;
+    // a set of similar-sized photos without a shared prefix falls back to the date instead of whichever compressed largest.
+    const dominant = sorted.length === 1 || sorted[0].file.size >= Math.max(1, sorted[1].file.size) * 4;
+    const main = baseName(sorted[0].file.name);
     let shared = names[0];
     for (const name of names) while (!name.startsWith(shared)) shared = shared.slice(0, -1);
     shared = shared.replace(/[\s._-]*\d*[\s._-]*$/, "");
-    for (const candidate of names.length === 1 ? [main] : [shared, main]) {
+    for (const candidate of names.length === 1 ? [main] : dominant ? [shared, main] : [shared]) {
       if (meaningful(candidate)) return tidy(candidate).slice(0, 200);
     }
   }

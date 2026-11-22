@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { CircleAlert, Globe, Layers, Lock, Pencil, Search, SearchX, X } from "lucide-react";
+import { CircleAlert, Download, Globe, Layers, Lock, Pencil, Search, SearchX, X } from "lucide-react";
 import { toast } from "sonner";
 import type { SceneListing } from "@/lib/scene-types";
 import AuthShell from "./site/AuthShell";
@@ -178,6 +178,14 @@ export default function AdminPanel({ scenes: initial, brand }: { scenes: Managed
                 <Button asChild variant="outline" size="sm">
                   <a href={`/admin/scenes/${scene.sceneId}`}><Pencil aria-hidden="true" />Edit space</a>
                 </Button>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button asChild variant="outline" size="icon-sm">
+                      <a href={`/api/admin/scenes/${scene.sceneId}/download`} download aria-label={`Download everything in ${scene.title}`}><Download aria-hidden="true" /></a>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Download everything</TooltipContent>
+                </Tooltip>
               </div>
               {scene.builders !== undefined && <div className={cn("flex basis-full items-center gap-2 sm:pl-32", busy && "opacity-60")}>
                 <Checkbox id={`builders-${scene.sceneId}`} checked={scene.builders} disabled={Boolean(busy)}

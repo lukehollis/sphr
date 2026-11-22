@@ -131,6 +131,20 @@ test('spaces, uploads and the processing queue', async () => {
   store.setUploadStatus(upload.id, 'complete');
   assert.throws(() => store.submitCustomerSpace(space.id, null), /Wait for every upload/);
   store.setUploadStatus(second.id, 'deleted');
+  // Documents alone are refused before any job is queued (a drawing that comes with a capture is fine, below).
+  const drawer = await store.createPasswordUser('drawings@example.com', 'password one', null);
+  const drawings = store.createCustomerSpace(drawer.id, 'Drawings', 'draft');
+  for (const name of ['22961_C03_2D.pdf', 'Notes.DOCX']) store.setUploadStatus(store.createUploadRecord(drawings.id, name, 10, 'application/pdf', id => id, limit).id, 'complete');
+  assert.throws(() => store.submitCustomerSpace(drawings.id, null), /Drawings and documents, such as PDFs, can't become a space on their own\. A 360 tour needs/);
+  assert.deepEqual([store.readCustomerSpace(drawings.id).status, store.latestJob(drawings.id)], ['draft', undefined]);
+  const { onlyDocuments } = await import('../lib/capture-files.ts');
+  assert.deepEqual([onlyDocuments(['a.pdf']), onlyDocuments(['a.pdf', 'b.jpg']), onlyDocuments([]), onlyDocuments(['scan.e57']), onlyDocuments(['cameras.xml', 'a.pdf'])],
+    [true, false, false, false, false]);
+  // An upload no page has sent for a day has stopped.
+  const { uploadStalled } = await import('../lib/server/uploads.ts');
+  const now = Date.parse('2026-11-06T00:00:00Z');
+  assert.deepEqual([uploadStalled({ status: 'uploading', created: '2026-10-28T01:26:46Z' }, now), uploadStalled({ status: 'uploading', created: '2026-11-05T12:00:00Z' }, now),
+    uploadStalled({ status: 'complete', created: '2026-10-28T01:26:46Z' }, now)], [true, false, false]);
 
   const job = store.submitCustomerSpace(space.id, 'A two-floor studio.');
   assert.equal(store.readCustomerSpace(space.id).status, 'queued');
@@ -766,19 +780,26 @@ test('the free preview: one for each account, its limits, a window that starts w
 
   // The offer is made once, with limits a capture has to fit.
   const user = await verified('previewer');
-  assert.deepEqual(previews.previewOffer(user.id), { available: true, used: false, days: 7, maxFiles: 100, maxBytes: 5e9 });
+  assert.deepEqual(previews.previewOffer(user.id), { available: true, used: false, days: 7, maxFiles: 500, maxBytes: 5e9 });
   assert.equal(previews.previewRefusal(user.id), undefined);
-  assert.equal(previews.previewRefusal(user.id, { count: 100, bytes: 5e9 }), undefined, 'a capture right at the limits fits');
-  assert.equal(previews.previewRefusal(user.id, { count: 101, bytes: 10 }), 'large');
+  assert.equal(previews.previewRefusal(user.id, { count: 500, bytes: 5e9 }), undefined, 'a capture right at the limits fits');
+  assert.equal(previews.previewRefusal(user.id, { count: 501, bytes: 10 }), 'large');
   assert.equal(previews.previewRefusal(user.id, { count: 1, bytes: 36.7e9 }), 'large', 'a very large E57 needs payment or approval');
+  // The note says the limits and what the capture has, so the person knows what fits.
+  assert.equal(previews.refusalNote('large', user.id, { count: 513, bytes: 50654018 }), 'A free preview holds up to 500 files and 5.0 GB, and this capture has 513 files, so this space starts with payment.');
+  assert.equal(previews.refusalNote('large', user.id, { count: 1, bytes: 36.7e9 }), 'A free preview holds up to 500 files and 5.0 GB, and this capture is 37 GB, so this space starts with payment.');
+  assert.equal(previews.refusalNote('used', user.id), previews.refusalText.used, 'with nothing to point to, the plain reason');
 
   // Spending it makes an ordinary draft space that is private to its owner for as long as nothing is paid.
   const space = store.createCustomerSpace(user.id, 'Porch', 'draft', null, true);
   assert.equal(space.status, 'draft');
   assert.deepEqual((({ open, expired, ready, until, runsLeft, files, bytes }) => ({ open, expired, ready, until, runsLeft, files, bytes }))(previews.spacePreview(space)),
-    { open: true, expired: false, ready: null, until: null, runsLeft: 3, files: 100, bytes: 5e9 }, 'the window has not started before a result');
+    { open: true, expired: false, ready: null, until: null, runsLeft: 3, files: 500, bytes: 5e9 }, 'the window has not started before a result');
   assert.equal(previews.previewOpen(space), true);
   assert.deepEqual([previews.previewOffer(user.id).available, previews.previewOffer(user.id).used, previews.previewRefusal(user.id)], [false, true, 'used']);
+  // While it waits unprocessed, a second space points back to it.
+  assert.deepEqual(previews.unprocessedPreview(user.id), { id: space.id, title: 'Porch' });
+  assert.equal(previews.refusalNote('used', user.id), 'Your free preview is “Porch”, which has not been processed yet. Open it to process it for free, or pay to add this space.');
   assert.throws(() => store.createCustomerSpace(user.id, 'Again', 'draft', null, true), store.PreviewUsedError);
   assert.equal(store.payableSpaceCount(user.id), 1, 'the refused space leaves nothing behind');
   const plain = store.createCustomerSpace(user.id, 'Plain', 'unpaid');
@@ -797,6 +818,8 @@ test('the free preview: one for each account, its limits, a window that starts w
   // The first result starts the window; a later result does not move it.
   const { job, done } = build(space);
   assert.equal(job.preview, true, 'its job is marked as a preview');
+  assert.equal(previews.unprocessedPreview(user.id), undefined, 'once processed, it is an ordinary used preview');
+  assert.equal(previews.refusalNote('used', user.id), previews.refusalText.used);
   assert.equal(done.previewStarted, true);
   const open = previews.spacePreview(done.space);
   assert.equal(open.open, true);
@@ -898,4 +921,21 @@ test('the free preview: one for each account, its limits, a window that starts w
   assert.match(ready.text, /Space page\nhttps:\/\/app\.example\/account\/spaces\/abcdef123456/);
   assert.doesNotMatch(ready.text, /It is private for now/, 'a preview has its own wording');
   assert.match(emails.spaceReadyEmail('Spaces', origin, { id: 'abcdef123456', title: 'Porch' }, { path: '/s/0123456789ab/porch' }).text, /private for now/, 'a hosted space keeps its wording');
+});
+
+test('lists of Matterport links: pasted, CSV files with titles, embed code, repeats and notes', async () => {
+  const { readMatterportList } = await import('../lib/matterport-link.ts');
+  const show = id => `https://my.matterport.com/show/?m=${id}`;
+  let list = readMatterportList(`Our spaces\n\n${show('AAAAAAAAAAA')}\nhttps://discover.matterport.com/space/BBBBBBBBBBB\n`
+    + `my.matterport.com/models/CCCCCCCCCCC/edit  ${show('DDDDDDDDDDD')}&play=1\nhttps://example.com/tour/EEEEEEEEEEE\n${show('AAAAAAAAAAA')}&qs=1\n`);
+  assert.deepEqual(list.links.map(link => link.modelId), ['AAAAAAAAAAA', 'BBBBBBBBBBB', 'CCCCCCCCCCC', 'DDDDDDDDDDD'], 'every way of writing a link, two on one line');
+  assert.ok(list.links.every(link => link.url === show(link.modelId) && !link.title), 'always the showcase address; a plain list gives no titles');
+  assert.deepEqual([list.repeated, list.unreadable], [1, 2], 'a repeat is kept once, and lines without a link are counted');
+  // Semicolons, quoted titles holding the delimiter, and a link followed straight by the next cell.
+  list = readMatterportList(`Space title;Link;Notes\n"Hall; east wing";${show('AAAAAAAAAAA')};first\nCellar;${show('BBBBBBBBBBB')},x;\n;${show('CCCCCCCCCCC')};`);
+  assert.deepEqual(list.links.map(link => [link.modelId, link.title]), [['AAAAAAAAAAA', 'Hall; east wing'], ['BBBBBBBBBBB', 'Cellar'], ['CCCCCCCCCCC', undefined]]);
+  assert.equal(list.unreadable, 0, 'the header row is not a line without a link');
+  list = readMatterportList(`name\turl\nLobby\t<iframe width="853" src="${show('AAAAAAAAAAA')}&play=1" frameborder="0"></iframe>\n`);
+  assert.deepEqual(list.links.map(link => [link.modelId, link.title]), [['AAAAAAAAAAA', 'Lobby']], 'tabs, and embed code in a cell');
+  assert.deepEqual(readMatterportList('').links, []);
 });

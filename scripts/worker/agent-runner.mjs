@@ -24,7 +24,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { readJobFile } from './job-files.mjs';
-import { downloadMatterport, MatterportError } from './matterport-link.mjs';
+import { downloadMatterport, MatterportError, skippedNote } from './matterport-link.mjs';
 import { canAutoPromote, promote, storeProposal, writeMeta } from './skill-proposals.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -116,7 +116,7 @@ async function downloadLink(job, link) {
   const summary = await downloadMatterport(link.url, folder, { base: env('SPHR_MATTERPORT_TEST_BASE'), log: line => log(job, line),
     maxBytes: Number(env('SPHR_MATTERPORT_MAX_GB') ?? 20) * 1e9 });
   return { path: folder, name: `Matterport space "${summary.name}" (${summary.modelId})`, size: summary.bytes, type: 'matterport',
-    sweeps: summary.sweeps, tags: summary.tags };
+    sweeps: summary.sweeps, skipped: summary.skipped ?? 0, tags: summary.tags };
 }
 
 function prompt(job) {
@@ -424,6 +424,16 @@ function pauseClaims(problem) {
   pause.until = Date.now() + backoff(pause.times, 5);
   console.error(`[${new Date().toISOString()}] agents cannot start: ${problem}; taking no jobs until ${new Date(pause.until).toISOString()}`);
 }
+// When Matterport turns the runner away (unreachable, busy, or asking it to slow down), every space waiting to come
+// from it, often one customer's list, waits together (5 minutes, doubling up to an hour) instead of each being tried
+// and given back in turn. Uploads go on meanwhile.
+const matterport = { until: 0, times: 0 };
+const matterportResting = job => job.source?.kind === 'matterport' && matterport.until > Date.now();
+function restMatterport(problem) {
+  matterport.times++;
+  matterport.until = Date.now() + backoff(matterport.times, 5);
+  console.error(`[${new Date().toISOString()}] Matterport turned this worker away: ${problem}; Matterport links wait until ${new Date(matterport.until).toISOString()}`);
+}
 
 /**
  * Why this worker lacks room for a job of `bytes` uploaded bytes, or nothing. A job takes about three times its
@@ -478,25 +488,49 @@ async function defer(job, reason) {
   return 'deferred';
 }
 
+/**
+ * Sends a job's outcome, trying again for about eight minutes while the application cannot be reached or answers
+ * with a server error. An outcome that never arrives would leave the job running until its lease ends, hours later,
+ * and a customer's list of Matterport spaces waiting behind it. Any other refusal is thrown at once.
+ */
+async function report(job, body) {
+  const pause = Number(env('SPHR_WORKER_REPORT_RETRY_MS') ?? 15000);
+  for (let attempt = 0; ; attempt++) {
+    try { return await api(`/api/worker/jobs/${job.id}`, body); }
+    catch (error) {
+      if ((error.status && error.status < 500 && error.status !== 429) || attempt >= 5) throw error;
+      log(job, `could not report "${body.action}" (${error.message}); trying again`);
+      await sleep(pause * 2 ** attempt);
+    }
+  }
+}
+
 async function hold(job, reason) {
   log(job, `held for an operator: ${reason}`);
-  await api(`/api/worker/jobs/${job.id}`, { action: 'hold', message: reason.slice(0, 1000) });
+  await report(job, { action: 'hold', message: reason.slice(0, 1000) });
   return 'held';
 }
 
-async function finish(job) {
+/** `note` is the runner's own word for the customer (photos a Matterport download left out), added to a finished space's message. */
+async function finish(job, note = '') {
   const result = readResult(job);
   if (!result) return hold(job, 'The agent did not write a valid output/result.json.');
   if (result.status === 'needs_operator') return hold(job, result.message || 'The agent asked for an operator.');
   if (result.status === 'failed') {
-    await api(`/api/worker/jobs/${job.id}`, { action: 'fail', message: result.message || 'These files could not be processed.' });
+    await report(job, { action: 'fail', message: result.message || 'These files could not be processed.' });
     log(job, `reported to the customer: ${result.message}`);
     return 'failed';
   }
   let scene;
   try { scene = publish(job, validatePackage(job)); }
   catch (error) { return hold(job, error.message); }
-  await api(`/api/worker/jobs/${job.id}`, { action: 'complete', message: result.message || null, scene });
+  // A published space whose result is refused (a proxy may turn away the message) waits for an operator, who can
+  // report it again without processing it again; the customer sees it as held, and the next space of a list starts.
+  try { await report(job, { action: 'complete', message: [result.message, note].filter(Boolean).join(' ') || null, scene }); }
+  catch (error) {
+    if (!error.status) throw error;
+    return hold(job, `The space was published, but reporting it was refused (${error.message}). Report it again with: agent-runner.mjs publish ${job.id}`);
+  }
   log(job, `ready as scene ${job.sceneId}`);
   return 'done';
 }
@@ -519,23 +553,35 @@ async function processJob(queued) {
     coolDown(job);
     return defer(job, `${worker} is short of disk space: ${short}.`);
   }
+  let note = '';
   try {
     const files = await download(job);
-    if (link) files.push(await downloadLink(job, link));
+    if (link) {
+      const space = await downloadLink(job, link);
+      files.push(space);
+      matterport.times = 0;
+      note = skippedNote(space.skipped, space.sweeps);
+      if (note) {
+        log(job, note);
+        api(`/api/worker/jobs/${job.id}`, { action: 'progress', message: `Left out ${space.skipped} 360 ${space.skipped === 1 ? 'photo' : 'photos'} Matterport has no image for` }).catch(() => undefined);
+      }
+    }
     writeFileSync(path.join(jobDir(job), 'job.json'), JSON.stringify({ sceneId: job.sceneId, slug: job.slug, title: job.space.title,
       notes: job.space.notes, output: ['splat', 'tour'].includes(job.space.output) ? job.space.output : 'auto',
       reprocessing: job.space.reprocessing, inputs: files,
-      ...(link ? { source: { kind: 'matterport', url: link.url, modelId: link.modelId, folder: `input/matterport-${link.modelId}` } } : {}) }, null, 2) + '\n');
+      ...(link ? { source: { kind: 'matterport', url: link.url, modelId: link.modelId, folder: `input/matterport-${link.modelId}`,
+        skippedSweeps: files.at(-1)?.skipped ?? 0 } } : {}) }, null, 2) + '\n');
     rmSync(path.join(jobDir(job), 'output/result.json'), { force: true });
   } catch (error) {
     // A space Matterport will not open, or one larger than a space can hold, is the customer's to fix.
     if (error instanceof MatterportError && error.kind !== 'network') {
       const message = error.kind === 'missing' ? `${error.message} Make it public or unlisted on Matterport, then process it again.` : error.message;
-      await api(`/api/worker/jobs/${job.id}`, { action: 'fail', message });
+      await report(job, { action: 'fail', message });
       log(job, `reported to the customer: ${error.message}`);
       return 'failed';
     }
-    coolDown(job);
+    if (link && error instanceof MatterportError) restMatterport(error.message);
+    else coolDown(job);
     return defer(job, error.message);
   }
   const since = Date.now();
@@ -547,7 +593,7 @@ async function processJob(queued) {
     coolDown(job);
     return defer(job, `The agent exited with ${exit} before writing anything: ${logTail(job) || 'agent.log is empty'}`);
   }
-  const result = await finish(job);
+  const result = await finish(job, note);
   await learn(job, result).catch(error => log(job, `skill proposal not kept: ${error.message}`));
   if (result !== 'held' && env('SPHR_KEEP_JOB_FILES') !== '1') {
     for (const folder of ['input', 'work', 'tmp']) rmSync(path.join(jobDir(job), folder), { recursive: true, force: true });
@@ -576,7 +622,7 @@ if (command === 'list') {
       if (Date.now() < pause.until) { await sleep(Math.min(pause.until - Date.now(), 60000)); continue; }
       // Long-poll: the application answers as soon as a customer submits a space.
       const { jobs } = await api(`/api/worker/jobs?status=queued${once ? '' : '&wait=45'}`);
-      const started = jobs.find(job => !coolingDown(job.id));
+      const started = jobs.find(job => !coolingDown(job.id) && !matterportResting(job));
       if (started) {
         const task = processJob(started).catch(error => console.error(`[${new Date().toISOString()}] ${started.id} ${error.message}`))
           .finally(() => active.delete(task));

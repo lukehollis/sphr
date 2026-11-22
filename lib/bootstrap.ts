@@ -1,7 +1,7 @@
 import gardenSpaceJson from "@/lib/data/garden-space.json";
 import gardenTourJson from "@/lib/data/garden-tour.json";
 import gardenUiJson from "@/lib/data/garden-ui.json";
-import { withAssetBase } from "@/lib/hosted-assets";
+import { withAssetBase, withConfigBase } from "@/lib/hosted-assets";
 import type {
   NormalizedTour,
   SphrBootstrap,
@@ -120,7 +120,9 @@ async function fetchBootstrapFromUrl(url: string): Promise<SphrBootstrap> {
   if (!response.ok) {
     throw new Error(`Failed to load config ${url}: ${response.status} ${response.statusText}`);
   }
-  return withAssetBase((await response.json()) as SphrBootstrap);
+  // A downloaded space names its files by their paths beside the scene file, wherever it ended up.
+  const configUrl = response.url || new URL(url, window.location.href).href;
+  return withAssetBase(withConfigBase((await response.json()) as SphrBootstrap, configUrl));
 }
 
 export async function loadBootstrapData(explicitConfigUrl?: string): Promise<SphrBootstrap> {
@@ -322,7 +324,7 @@ export function normalizeTour(bootstrap: SphrBootstrap): NormalizedTour {
 }
 
 /** A tour's onward link: a path on this site or an https address, with a short button label. */
-function tourContinue(value: unknown): TourContinue | undefined {
+export function tourContinue(value: unknown): TourContinue | undefined {
   const input = value as Partial<TourContinue> | null | undefined;
   if (!input || typeof input !== "object" || typeof input.url !== "string" || typeof input.label !== "string") return undefined;
   const label = input.label.trim().slice(0, 80);

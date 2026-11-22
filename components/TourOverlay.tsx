@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isSameOriginUrl } from "@/lib/same-origin";
 
 type Props = {
   point: TourPoint;
@@ -35,8 +36,7 @@ type Props = {
  */
 function continueTarget(url: string) {
   if (typeof window === "undefined") return "_top";
-  try { return new URL(url, window.location.href).origin === window.location.origin ? "_self" : "_top"; }
-  catch { return "_top"; }
+  return isSameOriginUrl(url, window.location.href) ? "_self" : "_top";
 }
 
 /** Authored text: paragraphs spaced, links underlined, headings no larger than the text, emphasis kept upright. */

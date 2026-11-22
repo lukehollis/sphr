@@ -17,7 +17,9 @@ import type {
   XrPanel
 } from "@/lib/types";
 import { readableTags, type SpaceTag } from "@/lib/space-tags";
+import type { EntryView } from "@/lib/share-link";
 import { TextureCache } from "@/lib/three/TextureCache";
+import { PointerSafeOrbitControls } from "@/lib/three/PointerSafeOrbitControls";
 import { prefersLight } from "@/lib/three/light";
 import { ktx2Loader } from "@/lib/three/ktx2";
 import { modelTextureLimit } from "@/lib/three/textureLimit";
@@ -45,6 +47,8 @@ import { panoramaOverviewBounds } from "@/lib/three/overview";
 import { cameraDirection, vectorFromLike } from "@/lib/three/math";
 import { createTween, type Tween } from "@/lib/three/tween";
 import { ImmersiveRig, type ImmersiveHost, type XrHover } from "@/lib/three/xr/ImmersiveRig";
+import { GraphicsUnavailable } from "@/lib/three/glContext";
+import { PartMissing } from "@/lib/start-failure";
 import type { StartView } from '@/lib/scene-edits';
 import type { EarthPlace, EffectInstance, ExperienceKind, PlacedObject, StopLook, StopSky, StopView, Vec3 } from "@/lib/experience/types";
 
@@ -78,6 +82,10 @@ const EARTH_GLIDE_MS = 3000;
 const RECONSTRUCTION_FADE_MS = 700;
 // It loads this long after the space opens, so the dollhouse already has it.
 const RECONSTRUCTION_DELAY_MS = 1500;
+/** How long a stop that shows the site reconstruction waits for it before going on with the capture in its place. */
+const RECONSTRUCTION_WAIT_MS = 20000;
+/** Shown at a stop whose reconstruction hasn't come, until it does. */
+const RECONSTRUCTION_MISSING = "The 3D model for this view didn't load on this network, so the tour goes on without it.";
 // With a model in view, the near plane moves out a little for depth precision kilometers away.
 const RECONSTRUCTION_NEAR = 0.1;
 const KEY_TURN_SPEED = THREE.MathUtils.degToRad(100); // per second while an arrow key is held
@@ -114,14 +122,18 @@ const XR_MOVE_MS = 320;
 // What the headset asks for besides the basics: three.js draws to a projection layer where it can,
 // and hands point and pinch on headsets that track them.
 const XR_FEATURES = ["layers", "hand-tracking"];
+// Safari can take the context and hand it back within a frame, again and again (a Mac class on 2026-10-26 did it
+// about 13 times a second). This many losses inside the window is a loop, and the view stops instead of redrawing.
+const LOOP_LOSSES = 3;
+const LOOP_WINDOW_MS = 10000;
 
 function isTypingTarget(target: EventTarget | null) {
   const element = target as HTMLElement | null;
   return Boolean(element?.isContentEditable || element?.closest?.("input, textarea, select, [contenteditable]"));
 }
 
-/** A panorama and direction a link opens a space at. */
-export type EntryView = { nodeId: string; rotation: CameraRotation; fov?: number };
+/** A panorama, or a camera position where there are none, and the direction a link opens a space at. */
+export type { EntryView };
 
 export class SphrRuntime {
   readonly scene = new THREE.Scene();
@@ -163,6 +175,12 @@ export class SphrRuntime {
   private contextLostTimer: ReturnType<typeof setTimeout> | null = null;
   private contextLostAt = 0;
   private contextLostDetails = "";
+  /** When the context was taken lately, to tell a loop from a single loss. */
+  private contextLosses: number[] = [];
+  /** The context kept coming and going, so the view stopped for good (Retry opens the page again). */
+  private contextLooping = false;
+  /** While the space is opening: fails the opening, for a loop that starts before the space has shown anything. */
+  private failOpening: ((error: Error) => void) | null = null;
   private readonly gpu: string;
   private controls: OrbitControls;
   private audio: AudioController;
@@ -182,6 +200,9 @@ export class SphrRuntime {
   private earth: EarthLayer | null = null;
   private lastEarthCredits = 0;
   private reconstruction: ReconstructionLayer | null = null;
+  /** A stop gave up waiting for the reconstruction once, so later stops don't wait again while it is still on its way. */
+  private reconWaitedOut = false;
+  private reconMissingReported = false;
   /** The reconstruction shows in the dollhouse unless turned off, and in first person when turned on. */
   private reconOrbit = true;
   private reconFpv = false;
@@ -211,6 +232,8 @@ export class SphrRuntime {
   private selectedTag: string | null = null;
   /** Editor: the next click places a tag instead of moving. */
   private placingTag = false;
+  /** The visitor's choice to see tags, which may come before the space has loaded them. */
+  private tagsShown = true;
   /** A frame for a thumbnail shows the view alone, without rings or tags. */
   private navigationHidden = false;
   private lastSurfaceHover = 0;
@@ -269,9 +292,10 @@ export class SphrRuntime {
     this.renderer.setClearColor(0x0a0c10, 0);
     // Read now: once the context is lost the browser no longer answers.
     this.gpu = gpuName(this.renderer.getContext());
-    this.textureCache = new TextureCache(this.manager, (this.light ? 64 : 320) * 1024 * 1024, !this.light);
+    const maxPanoSize = Math.min(this.light ? 4096 : 8192, this.renderer.capabilities.maxTextureSize || 8192);
+    this.textureCache = new TextureCache(this.manager, (this.light ? 64 : 320) * 1024 * 1024, !this.light, maxPanoSize);
     this.looks = new LookPass(this.renderer, this.lookHost(), typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls = new PointerSafeOrbitControls(this.camera, this.renderer.domElement);
     this.audio = new AudioController(this.tour.audio);
 
     this.state = {
@@ -295,10 +319,19 @@ export class SphrRuntime {
   private entryPoint?: TourPoint;
 
   /**
+   * Opens the space. A context the browser keeps taking and handing back before then (Safari on Macs since 2026-10-26,
+   * three times within half a second and before anything was drawn) fails the opening with GraphicsUnavailable "loop",
+   * so the visitor is told about the browser at once instead of waiting on a view that can't draw.
    * @param initialPointIndex the tour stop to open at
    * @param startView a panorama and direction to open at instead, as a shared link asks (see ViewerEntry)
    */
   async init(initialPointIndex?: number, startView?: EntryView) {
+    const looping = new Promise<never>((_, reject) => { this.failOpening = reject; });
+    try { await Promise.race([this.open(initialPointIndex, startView), looping]); }
+    finally { this.failOpening = null; }
+  }
+
+  private async open(initialPointIndex?: number, startView?: EntryView) {
     this.setupRendererSize();
     this.setupScene();
     this.setupControls();
@@ -313,16 +346,21 @@ export class SphrRuntime {
       || { spaceIndex: 0, pointIndex: 0 };
     this.state.activeSpaceIndex = initialLocation.spaceIndex;
     this.state.activePointIndex = initialLocation.pointIndex;
-    const entryNode = startView ? this.resolveNode(startView.nodeId) : null;
+    const entryNode = startView?.nodeId ? this.resolveNode(startView.nodeId) : null;
     if (entryNode) {
       const point = this.findTourPointForNode(entryNode.uuid);
       if (point) { this.state.activeSpaceIndex = point.spaceIndex; this.state.activePointIndex = point.pointIndex; }
     }
+    // In a space without panoramas a link gives where the camera stood instead.
+    const entryFree = !entryNode && startView?.position && (this.bootstrap.space.space_data.noPanos || !nodes.length) ? startView : null;
     const tourPoint = activeTourPoint(this.tour, this.state.activeSpaceIndex, this.state.activePointIndex);
     // A link to a spot opens there, looking where it says; the tour's own stops are left as they are.
     const initialPoint = entryNode && startView
       ? { ...tourPoint, nodeUUID: entryNode.uuid, rotation: startView.rotation, fov: startView.fov ?? tourPoint?.fov, targetType: 'NODE', viewMode: 'FPV' } as typeof tourPoint
-      : tourPoint;
+      : entryFree
+        ? { ...tourPoint, nodeUUID: undefined, position: entryFree.position, rotation: entryFree.rotation, fov: entryFree.fov ?? tourPoint?.fov, zoom: 0,
+          distance: undefined, targetType: 'FREE', viewMode: 'FPV' } as typeof tourPoint
+        : tourPoint;
     this.currentNode = this.resolveNode(initialPoint?.nodeUUID) ?? this.resolveInitialNode();
     // Spaces without panoramas (splats, point clouds, models) may open orbiting their subject.
     if (this.bootstrap.space.space_data.noPanos && initialPoint?.viewMode === "ORBIT") {
@@ -399,6 +437,7 @@ export class SphrRuntime {
     this.annotations.init();
     this.tags = new TagLayer(this.scene);
     this.tags.setTags(readableTags(this.bootstrap.space.space_data.tags));
+    this.tags.setShown(this.tagsShown);
     this.updateOccluding();
     this.nav?.setOccluders(this.sceneGraph.getRaycastObjects());
     // Until the capture mesh can hide them behind walls, placed objects and tags wait out of sight.
@@ -406,10 +445,12 @@ export class SphrRuntime {
     if (this.sceneGraph.complete === false) this.tags.setReady(false);
 
     // A link's spot stands in for the stop at that location while the camera settles there.
-    this.entryPoint = entryNode ? initialPoint : undefined;
-    if (entryNode) await this.goTo(this.state.activeSpaceIndex, this.state.activePointIndex, true);
+    this.entryPoint = entryNode || entryFree ? initialPoint : undefined;
+    if (entryNode || entryFree) await this.goTo(this.state.activeSpaceIndex, this.state.activePointIndex, true);
     else await this.goTo(initialLocation.spaceIndex, initialLocation.pointIndex, true);
     this.entryPoint = undefined;
+    // A context loop failed the opening already (or the viewer closed meanwhile): nothing more to start.
+    if (this.disposed || this.contextLooping) return;
     this.setLoading({ label: "Ready", progress: 1, ready: true });
     this.emitState();
     this.startAnimationLoop();
@@ -532,11 +573,16 @@ export class SphrRuntime {
       try {
         await Promise.all([
           nodeChanged ? this.panorama?.prepareQuick(node!, 600, 25000) : undefined,
-          prepareReconstruction ? this.loadReconstruction() : undefined,
+          prepareReconstruction ? this.reconstructionWithin(this.reconWaitedOut ? 0 : RECONSTRUCTION_WAIT_MS) : undefined,
           point.viewMode === "ORBIT" ? this.captureLoaded() : undefined,
           prepareModels ? this.sceneGraph?.whenLoaded(stopModels) : undefined
         ]);
-        if (prepareReconstruction && !this.reconstruction?.ready) throw new Error("Unable to load the reconstruction. Reload to try again.");
+        // A tour that opens at such a stop has nothing to show without it, so it fails as it did (a framing page then
+        // offers its help), carrying why for the page's report. Mid-tour the stop shows the capture instead, with a
+        // word about why.
+        if (prepareReconstruction && !this.reconstruction?.ready && !this.state.loading.ready) {
+          throw new PartMissing("Unable to load the reconstruction. Reload to try again.", "reconstruction", this.reconstructionProblem());
+        }
       }
       catch (error) {
         if (busy) this.state.loading = { ...this.state.loading, busy: false };
@@ -548,6 +594,10 @@ export class SphrRuntime {
       }
       if (this.disposed) return;
       if (busy) this.state.loading = { ...this.state.loading, busy: false };
+      if (prepareReconstruction && !this.reconstruction?.ready) {
+        this.reconstructionMissing();
+        this.state.navigationError = RECONSTRUCTION_MISSING;
+      }
     }
     const nextViewMode = !forceFirstPerson && point.viewMode === "ORBIT" ? "ORBIT" : "FPV";
     // In a guided tour the reconstruction shows only at stops that ask for it, so the
@@ -1104,6 +1154,7 @@ export class SphrRuntime {
     this.canvas.addEventListener("pointermove", this.handlePointerMove);
     this.canvas.addEventListener("pointerup", this.handlePointerUp);
     this.canvas.addEventListener("pointercancel", this.handlePointerCancel);
+    this.canvas.addEventListener("pointerleave", this.handlePointerLeave);
     this.canvas.addEventListener("dblclick", this.handleDoubleClick);
     this.canvas.addEventListener("wheel", this.handleWheel, { passive: false });
     window.addEventListener("keydown", this.handleKeyDown);
@@ -1118,6 +1169,7 @@ export class SphrRuntime {
     this.canvas.removeEventListener("pointermove", this.handlePointerMove);
     this.canvas.removeEventListener("pointerup", this.handlePointerUp);
     this.canvas.removeEventListener("pointercancel", this.handlePointerCancel);
+    this.canvas.removeEventListener("pointerleave", this.handlePointerLeave);
     this.canvas.removeEventListener("dblclick", this.handleDoubleClick);
     this.canvas.removeEventListener("wheel", this.handleWheel);
     window.removeEventListener("keydown", this.handleKeyDown);
@@ -1129,13 +1181,37 @@ export class SphrRuntime {
   }
 
   private handleContextLost = () => {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLooping) return;
     this.contextLost = true;
     this.contextLostAt = performance.now();
     const { textures, geometries } = this.renderer.info.memory;
     this.contextLostDetails = `${textures} textures, ${geometries} geometries, open ${Math.round(this.contextLostAt / 60000)} min${this.gpu ? `, ${this.gpu}` : ""}`;
-    this.waitForContext();
+    this.contextLosses = [...this.contextLosses.filter(at => this.contextLostAt - at < LOOP_WINDOW_MS), this.contextLostAt];
+    if (this.contextLosses.length >= LOOP_LOSSES) this.stopLooping();
+    else this.waitForContext();
   };
+
+  /**
+   * The context keeps coming back and going again. Each return used to redraw everything, which can be what loses it
+   * the next time, and to clear the wait that shows "The view stopped", so the visitor sat on a still picture while
+   * the page reported every return. Now drawing stops, later returns are ignored, and the loss is reported once, as a
+   * loop. Before the space has opened (where the Safari loops reported since 2026-10-27 came, with nothing drawn yet)
+   * the opening fails instead, and the page reports that with its other start-up failures.
+   */
+  private stopLooping() {
+    this.contextLooping = true;
+    if (this.contextLostTimer) clearTimeout(this.contextLostTimer);
+    this.contextLostTimer = null;
+    document.removeEventListener("visibilitychange", this.handleShownWhileLost);
+    this.renderer.setAnimationLoop(null);
+    const seconds = ((this.contextLostAt - this.contextLosses[0]) / 1000).toFixed(1);
+    const details = `${this.contextLostDetails}, lost ${this.contextLosses.length} times in ${seconds} s`;
+    if (this.failOpening) { this.failOpening(new GraphicsUnavailable("loop", details)); return; }
+    this.state.graphicsLost = true;
+    this.state.graphicsLoop = true;
+    this.emitState();
+    this.callbacks.onContextLost?.(details, true);
+  }
 
   /**
    * It usually comes back within a moment: Safari takes a phone's background tab's context and returns it when the
@@ -1166,6 +1242,7 @@ export class SphrRuntime {
   };
 
   private handleContextRestored = () => {
+    if (this.contextLooping) return;
     this.contextLost = false;
     if (this.contextLostTimer) clearTimeout(this.contextLostTimer);
     this.contextLostTimer = null;
@@ -1221,6 +1298,14 @@ export class SphrRuntime {
   private handlePointerCancel = () => {
     this.activePointerId = null;
     this.pointerMoved = true;
+  };
+
+  /** The pointer left the space for the controls over it: the label of whatever it was over goes. */
+  private handlePointerLeave = () => {
+    if (this.tooltip) this.tooltip.dataset.visible = "false";
+    this.hoverObjectId = null;
+    this.hoverTagId = null;
+    this.tags?.setHovered(null);
   };
 
   private handlePointerUp = (event: PointerEvent) => {
@@ -1717,6 +1802,8 @@ export class SphrRuntime {
     this.placingTag = true;
     this.canvas.style.cursor = "crosshair";
     this.cursor?.hide();
+    // Tags stand on the capture mesh: one left for after the first view comes now.
+    void this.captureLoaded();
   }
 
   cancelTagPlacement() {
@@ -1726,9 +1813,10 @@ export class SphrRuntime {
 
   /** Editor: a click while placing. A miss keeps placing, so the next click can try again. */
   private placeTag(pointer: THREE.Vector2) {
+    if (this.sceneGraph?.complete === false) { this.callbacks.onTagPlace?.(null, true); return; }
     const spot = this.tagSpot(pointer);
     if (spot) this.cancelTagPlacement();
-    this.callbacks.onTagPlace?.(spot);
+    this.callbacks.onTagPlace?.(spot, false);
   }
 
   /** Where the raycaster's ray meets the capture for a tag: a surface and the way it faces the viewer. */
@@ -1767,6 +1855,7 @@ export class SphrRuntime {
 
   /** The visitor's choice to see the tags or not. */
   setTagsShown(shown: boolean) {
+    this.tagsShown = shown;
     this.tags?.setShown(shown);
     if (!shown) this.selectTag(null);
   }
@@ -1780,6 +1869,11 @@ export class SphrRuntime {
     const head = this.tags?.head(id);
     if (!tag || !head || this.isNavigating) return;
     this.selectTag(id);
+    // The view is about to move under a pointer that may rest on another tag.
+    this.hoverTagId = null;
+    this.tags?.setHovered(null);
+    this.callbacks.onTagHover?.(null);
+    if (this.tooltip) this.tooltip.dataset.visible = "false";
     if (this.nav && !this.bootstrap.space.space_data.noPanos) {
       const node = tag.nodeId ? this.resolveNode(tag.nodeId) : this.nodeSeeing(head);
       if (!node) return;
@@ -2165,6 +2259,14 @@ export class SphrRuntime {
       const offset = this.camera.position.clone().sub(this.controls.target);
       this.flyTo({ position: center.clone().add(offset), target: center, fov: this.camera.fov });
     }
+  }
+
+  /** Where a panorama location stands in the space. */
+  nodePosition(nodeId: string): Vec3 | null {
+    const node = this.resolveNode(nodeId);
+    if (!node) return null;
+    const origin = this.nav?.getWorldPosition(node) ?? vectorFromLike(node.position);
+    return [origin.x, origin.y, origin.z];
   }
 
   /** Heading and tilt that look from a panorama location toward a point. */
@@ -2751,8 +2853,35 @@ export class SphrRuntime {
     this.emitState();
     await loading;
     if (this.disposed || this.reconstruction !== reconstruction) return;
+    if (reconstruction.ready && this.state.navigationError === RECONSTRUCTION_MISSING) this.state.navigationError = undefined;
     if (!this.isNavigating) this.settleReconstruction();
     this.emitState();
+  }
+
+  /** Loads the reconstruction, waiting at most `ms` for it. The download goes on after that, and a later stop shows it. */
+  private async reconstructionWithin(ms: number) {
+    const loading = this.loadReconstruction();
+    loading.catch(() => undefined); // still on its way when the wait ends, it settles on its own
+    if (ms > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try { await Promise.race([loading, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]); }
+      finally { clearTimeout(timer); }
+    }
+    if (this.reconstruction && !this.reconstruction.ready && !this.reconstruction.failed) this.reconWaitedOut = true;
+  }
+
+  /** Tells the page, once, that a stop went on without its reconstruction and why, so it is counted. */
+  private reconstructionMissing() {
+    if (!this.reconstruction || this.reconMissingReported) return;
+    this.reconMissingReported = true;
+    this.callbacks.onPartMissing?.("reconstruction", this.reconstructionProblem());
+  }
+
+  /** Why the reconstruction isn't here: what it failed on, or that it is still on its way after the wait. */
+  private reconstructionProblem() {
+    return this.reconstruction?.failed
+      ? `failed: ${this.reconstruction.problem ?? "unknown"}`.slice(0, 120)
+      : `still loading after ${RECONSTRUCTION_WAIT_MS / 1000} s`;
   }
 
   /** The reconstruction at rest in a view mode, `amount` of the way in. */

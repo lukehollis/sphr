@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { Box, ChevronDown, ExternalLink, Footprints, Heart, Info, Tag, Type, Volume2, VolumeX } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { Box, Check, ChevronDown, Copy, ExternalLink, Footprints, Heart, Info, Share2, Tag, Type, Volume2, VolumeX } from "lucide-react";
 import type { RuntimeState } from "@/lib/types";
 import { contactHref, formatCapturedOn } from "@/lib/space-info";
 import { defaultTagColor, tagInk, type SpaceTag } from "@/lib/space-tags";
 import { tagIcon } from "@/lib/tag-icons";
+import { embedCode, shareUrl, type ShareView } from "@/lib/share-link";
+import { track } from "@/components/Analytics";
 import type { ProfileCard } from "@/lib/server/profiles";
 import { hostHref, trackBuildClick, trackHostClick, type ViewerHost } from "@/lib/host-link";
 import { cn } from "@/lib/utils";
@@ -44,6 +46,9 @@ export type TourHeart = { tourId: string; count: number; hearted: boolean; signe
 /** The space's tags, listed to open from the controls, with a switch to hide them in the space. */
 export type TagsControl = { list: SpaceTag[]; shown: boolean; open: string | null; onShown: (shown: boolean) => void; onOpen: (id: string) => void };
 
+/** Sharing the page: its address, whether others can open it, and the view a link opens at (read when the panel opens). */
+export type ShareControl = { url: string; public: boolean; title: string; tags: boolean; view: () => ShareView | null };
+
 type Props = {
   title?: string;
   details?: SpaceDetails;
@@ -62,6 +67,7 @@ type Props = {
   /** Offered where the browser can show the space in a VR headset. */
   onEnterVr?: () => void;
   tags?: TagsControl;
+  share?: ShareControl;
 };
 
 /** Menus and popovers that open from the viewer share its frosted surface. */
@@ -83,7 +89,8 @@ export default function HudControls({
   onToggleReconstruction,
   onSelectReconstructionVariant,
   onEnterVr,
-  tags
+  tags,
+  share
 }: Props) {
   const reconstruction = state.reconstruction?.available && onToggleReconstruction ? state.reconstruction : null;
   const orbit = state.viewMode !== "FPV";
@@ -103,9 +110,10 @@ export default function HudControls({
       </div>}
       <header className="pointer-events-none absolute inset-x-2 top-[calc(0.75rem+env(safe-area-inset-top))] z-[22] flex items-start justify-between gap-1.5 sm:inset-x-6 sm:top-6 sm:gap-3">
         <SceneHeading title={title} details={details} />
-        {(hasGuidedTour || hasAudio || heart || reconstruction || onEnterVr || tags) && <div role="toolbar" aria-label="Viewer settings"
+        {(hasGuidedTour || hasAudio || heart || reconstruction || onEnterVr || tags || share) && <div role="toolbar" aria-label="Viewer settings"
           className="viewer-glass pointer-events-auto flex h-11 shrink-0 items-center gap-0.5 rounded-xl p-1 animate-in fade-in slide-in-from-top-2 duration-500">
           {heart && <HeartButton heart={heart} />}
+          {share && <ShareMenu share={share} orbit={state.viewMode === "ORBIT"} />}
           {tags && <TagsMenu tags={tags} />}
           {/* Guided tours set it per stop; the visitor can still compare the site then and now. */}
           {reconstruction && <ControlButton label={reconstruction.visible ? "Show the capture" : "Show the reconstruction"} active={reconstruction.visible} onClick={onToggleReconstruction!}>
@@ -305,6 +313,86 @@ function TagsMenu({ tags }: { tags: TagsControl }) {
             {labels.length > 0 && <CommandGroup heading="Labels" className="[&_[cmdk-group-heading]]:text-neutral-500">{labels.map(item)}</CommandGroup>}
           </CommandList>
         </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * The share button: a link and an embed code for the page, opening at the view on screen when it was
+ * opened (the tour stop, or the spot and the way the visitor faces), with tags hidden if asked.
+ */
+function ShareMenu({ share, orbit }: { share: ShareControl; orbit: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<ShareView | null>(null);
+  const [atView, setAtView] = useState(true);
+  const [showTags, setShowTags] = useState(true);
+  const [copied, setCopied] = useState<"link" | "embed" | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const linkField = useRef<HTMLInputElement | null>(null);
+  const codeField = useRef<HTMLTextAreaElement | null>(null);
+  const chosen = atView ? view : null;
+  const url = shareUrl(share.url, chosen, { tags: share.tags && !showTags ? false : undefined });
+  const code = embedCode(url, share.title);
+  function change(next: boolean) {
+    if (next) { setView(share.view()); setCopied(null); }
+    setOpen(next);
+  }
+  async function copy(kind: "link" | "embed", text: string, field: HTMLInputElement | HTMLTextAreaElement | null) {
+    try { await navigator.clipboard.writeText(text); }
+    catch { field?.select(); document.execCommand?.("copy"); }
+    setCopied(kind);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(null), 2000);
+    track("share_copy", { kind, view: chosen ? ("stop" in chosen ? "stop" : "spot") : "space" });
+  }
+  const copyButton = (kind: "link" | "embed", text: string, field: HTMLInputElement | HTMLTextAreaElement | null) =>
+    <Button type="button" variant="secondary" size="sm" className="h-auto min-w-20 shrink-0 self-stretch bg-white text-neutral-950 hover:bg-neutral-200"
+      onClick={() => void copy(kind, text, field)} aria-label={copied === kind ? "Copied" : `Copy the ${kind === "link" ? "link" : "embed code"}`}>
+      {copied === kind ? <Check aria-hidden="true" className="animate-pop" /> : <Copy aria-hidden="true" />}{copied === kind ? "Copied" : "Copy"}
+    </Button>;
+  const switchClass = "data-[state=checked]:bg-sky-500 data-[state=unchecked]:bg-white/20 dark:data-[state=unchecked]:bg-white/20";
+  const field = "min-w-0 flex-1 rounded-md border border-white/10 bg-white/5 px-2.5 py-2 font-mono text-xs text-neutral-100 outline-none focus-visible:border-sky-400 focus-visible:ring-[3px] focus-visible:ring-sky-400/30 max-md:text-base";
+  return (
+    <Popover open={open} onOpenChange={change}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="Share or embed" className={cn(controlClass, "aria-expanded:bg-white/15")}>
+              <Share2 aria-hidden="true" className={cn("transition-transform duration-300", open && "scale-110")} />
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Share or embed this space</TooltipContent>
+      </Tooltip>
+      <PopoverContent align="end" sideOffset={10} collisionPadding={8} aria-label="Share this space" className={cn(glassMenu, "grid w-[min(360px,calc(100vw-1rem))] gap-3 p-3")}>
+        <div className="text-sm font-semibold">Share</div>
+        {(view || share.tags) && <div className="grid gap-2 rounded-lg bg-white/5 p-2.5">
+          {view && <label className="flex cursor-pointer select-none items-center justify-between gap-3 text-sm text-neutral-200">
+            {"stop" in view ? `Open at stop ${view.stop + 1}` : "Open at this view"}
+            <Switch checked={atView} onCheckedChange={setAtView} className={switchClass} />
+          </label>}
+          {share.tags && <label className="flex cursor-pointer select-none items-center justify-between gap-3 text-sm text-neutral-200">
+            Show tags
+            <Switch checked={showTags} onCheckedChange={setShowTags} className={switchClass} />
+          </label>}
+        </div>}
+        {!view && orbit && <p className="text-xs text-neutral-400">Step inside the space to share the view from where you stand.</p>}
+        <div className="grid gap-1.5">
+          <label className="text-xs font-medium text-neutral-400" htmlFor="share-link">Link</label>
+          <div className="flex gap-1.5">
+            <input ref={linkField} id="share-link" className={field} readOnly value={url} onFocus={event => event.currentTarget.select()} />
+            {copyButton("link", url, linkField.current)}
+          </div>
+        </div>
+        <div className="grid gap-1.5">
+          <label className="text-xs font-medium text-neutral-400" htmlFor="share-embed">Embed code</label>
+          <div className="flex gap-1.5">
+            <textarea ref={codeField} id="share-embed" className={cn(field, "resize-none leading-relaxed")} readOnly rows={3} value={code} onFocus={event => event.currentTarget.select()} />
+            {copyButton("embed", code, codeField.current)}
+          </div>
+        </div>
+        {!share.public && <p className="text-xs text-pretty text-neutral-400">This space is private, so the link opens only for you and your team.</p>}
       </PopoverContent>
     </Popover>
   );

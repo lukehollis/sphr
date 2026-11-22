@@ -254,7 +254,7 @@ try {
   // ---- Plans, and a first space that is a free private preview: nothing to pay before the files ----
   result = await connector.call('list_plans');
   assert.match(result.text, /does not pay for hosting yet/);
-  assert.match(result.text, /first space is a free private preview \(up to 100 files and 5\.0 GB, kept 7 days once ready\)/);
+  assert.match(result.text, /first space is a free private preview \(up to 500 files and 5\.0 GB, kept 7 days once ready\)/);
   assert.match(result.text, /Pay as you go, \$1\.00 a month for each space/);
   result = await connector.call('create_space', { title: 'Riverside studio', plan: 'Starter' });
   assert.ok(!result.error, result.text);

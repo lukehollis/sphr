@@ -20,6 +20,7 @@ registerHooks({
 });
 const { NavigationLayer } = await import('../lib/three/layers/NavigationLayer.ts');
 const { PanoramaLayer } = await import('../lib/three/renderers/PanoramaLayer.ts');
+const { TextureCache } = await import('../lib/three/TextureCache.ts');
 const { SphrRuntime } = await import('../lib/three/SphrRuntime.ts');
 
 const scan = (uuid, x, neighbors) => ({
@@ -201,6 +202,58 @@ test('nonprojected travel crossfades immediately and overview entry uses present
   assert.equal(opacity(scene, 'side'), .75);
   pano.dispose(); cache.dispose();
   assert.ok([...cache.pins.values()].every(count => count === 0));
+});
+
+test('a move keeps the faces it has loaded while a full cache trims around it', async t => {
+  // The real cache loads through <img> elements; these arrive (or fail) when the test says.
+  const pending = [];
+  const previous = globalThis.document;
+  globalThis.document = { createElementNS: () => {
+    const listeners = {};
+    return {
+      addEventListener(type, listener) { listeners[type] = listener; },
+      removeEventListener(type) { delete listeners[type]; },
+      set src(url) { pending.push({ url, image: this, listeners }); }
+    };
+  } };
+  t.after(() => { globalThis.document = previous; });
+  const settle = (prefix, outcome = 'load') => {
+    for (const request of pending.filter(request => request.url.startsWith(prefix))) {
+      pending.splice(pending.indexOf(request), 1);
+      request.image.width = request.image.height = request.url.startsWith('/light/') ? 512 : 2048;
+      request.listeners[outcome]({});
+    }
+  };
+  const later = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+  const light = { template: '/light/{size}/{uuid}/{face}.jpg', sizes: [512, 1024], nodes: nodes.map(node => node.uuid) };
+  // Past its budget, as when the location being left and the prefetched ones fill it: a trim takes every face not pinned.
+  const cache = new TextureCache(undefined, 1);
+  const scene = new THREE.Scene();
+  const pano = new PanoramaLayer(scene, cache, null, light);
+  const initial = pano.loadInitial(nodes[0]);
+  settle('/');
+  await initial;
+
+  // The small faces arrive, the sharp ones are still on their way, and a prefetch elsewhere trims.
+  const moving = pano.prepareQuick(nodes[1], 50);
+  settle('/light/512/middle/');
+  await later(10);
+  cache.trim();
+  await moving;
+  pano.navigate(nodes[1]);
+  const shown = () => scene.getObjectByName('panorama-middle').children[0].material.map.image;
+  assert.equal(shown().width, 512, 'the small faces show');
+  settle('/panos/middle/');
+  await later();
+  assert.equal(shown().width, 2048, 'and sharpen in place');
+
+  const failing = pano.prepareQuick(nodes[2], 50);
+  settle('/light/512/side/', 'error');
+  settle('/panos/side/', 'error');
+  await assert.rejects(failing, /Unable to load the panorama at side/);
+  pano.dispose();
+  assert.equal(cache.getStats().pinned, 0, 'a move that fails, and the views, leave nothing pinned');
+  cache.dispose();
 });
 
 // Exercise the real navigation and camera tween without constructing a WebGLRenderer.
@@ -421,7 +474,8 @@ for (const outcome of ['ready', 'failed']) test(`a reconstruction overview retai
   t.after(dispose);
   runtime.state.guided = true;
   runtime.state.loading = { label: 'Ready', progress: 1, ready: true };
-  runtime.callbacks = {};
+  const missing = [];
+  runtime.callbacks = { onPartMissing: (...args) => missing.push(args) };
   runtime.tour.spaces[0].tourpoints[1] = { targetType: 'FREE', viewMode: 'ORBIT', reconstruction: true,
     position: { x: 200, y: 50, z: 400 }, rotation: { azimuth: 30, polar: -30 }, distance: 1000 };
   const model = fakeReconstruction();
@@ -431,7 +485,7 @@ for (const outcome of ['ready', 'failed']) test(`a reconstruction overview retai
   const pending = new Promise(resolve => { finish = resolve; });
   model.load = () => pending; // The background prefetch has already started this same download.
   runtime.reconstruction = model;
-  runtime.sceneGraph = { setViewMode() {}, showOnly() {}, restoreNavigationTransition() {}, getRaycastObjects: () => [], setCaptureOpacity() {}, captureReplaced: false };
+  runtime.sceneGraph = { setViewMode() {}, showOnly() {}, restoreNavigationTransition() {}, getRaycastObjects: () => [], setCaptureOpacity() {}, setOverviewReturnBlend() {}, captureReplaced: false };
   runtime.annotations = { show() {} };
   runtime.applyExperienceForPoint = () => {};
   const cameraBefore = runtime.camera.position.clone();
@@ -451,19 +505,114 @@ for (const outcome of ['ready', 'failed']) test(`a reconstruction overview retai
   model.ready = outcome === 'ready'; model.failed = outcome === 'failed'; model.busy = false;
   finish(model.ready); await navigation;
   assert.equal(runtime.state.loading.busy, false);
+  assert.equal(runtime.state.activePointIndex, 1, 'the tour goes on either way');
+  assert.equal(runtime.state.viewMode, 'ORBIT');
+  assert.ok(runtime.cameraTween);
   if (model.ready) {
-    assert.equal(runtime.state.activePointIndex, 1);
-    assert.equal(runtime.state.viewMode, 'ORBIT');
-    assert.ok(runtime.cameraTween, 'the overview flight starts only with a usable model');
+    assert.equal(runtime.state.navigationError, undefined);
+    assert.deepEqual(missing, []);
   } else {
-    assert.equal(runtime.state.activePointIndex, 0);
-    assert.equal(runtime.state.viewMode, 'FPV');
-    assert.equal(runtime.controls.enabled, true);
-    assert.equal(runtime.state.navigating, false);
-    assert.match(runtime.state.navigationError, /reconstruction.*Reload/);
-    assert.ok(runtime.camera.position.equals(cameraBefore));
-    assert.equal(opacity(runtime.scene, 'entry'), 1);
+    // A school network that refuses the model used to leave every student at the stop before, with "Reload".
+    assert.match(runtime.state.navigationError, /didn't load on this network/);
+    assert.deepEqual(missing, [['reconstruction', 'failed: unknown']], 'counted once, with the reason');
+    runtime.cameraTween = null; runtime.isNavigating = false; runtime.state.navigating = false;
+    await runtime.goTo(0, 0);
+    await runtime.goTo(0, 1);
+    assert.equal(missing.length, 1, 'a second visit is not counted again');
   }
+});
+
+test('a tour that opens at a reconstruction stop still fails without the model', async t => {
+  const { runtime, dispose } = await runtimeHarness(true, 75);
+  t.after(dispose);
+  runtime.state.guided = true;
+  runtime.state.loading = { label: 'Loading', progress: 0.5, ready: false };
+  runtime.callbacks = {};
+  runtime.tour.spaces[0].tourpoints[1] = { targetType: 'FREE', viewMode: 'ORBIT', reconstruction: true,
+    position: { x: 200, y: 50, z: 400 }, rotation: { azimuth: 30, polar: -30 }, distance: 1000 };
+  const model = fakeReconstruction();
+  model.ready = false;
+  model.load = async () => { model.failed = true; model.problem = 'Failed to fetch'; return false; };
+  runtime.reconstruction = model;
+  runtime.sceneGraph = { setViewMode() {}, showOnly() {}, restoreNavigationTransition() {}, getRaycastObjects: () => [], setCaptureOpacity() {}, captureReplaced: false };
+  runtime.annotations = { show() {} };
+  runtime.applyExperienceForPoint = () => {};
+  // With nothing on screen yet there is nothing to go on with, so the page fails and a framing page offers help.
+  // The failure carries why, for the page's report of start-up failures.
+  await assert.rejects(runtime.goTo(0, 1), error => /reconstruction.*Reload/.test(error.message) && error.part === 'reconstruction'
+    && error.details === 'failed: Failed to fetch');
+  assert.equal(runtime.state.activePointIndex, 0);
+  assert.equal(runtime.state.navigating, false);
+});
+
+test('a context the browser keeps taking back before the space opens fails the opening; once open, it stops the view', async t => {
+  const priorDocument = globalThis.document;
+  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  t.after(() => { globalThis.document = priorDocument; });
+  const looping = () => {
+    const runtime = Object.create(SphrRuntime.prototype);
+    const lost = [];
+    runtime.renderer = { info: { memory: { textures: 0, geometries: 0 } }, setAnimationLoop() {} };
+    runtime.state = { loading: { label: 'Loading', progress: 0, ready: false } };
+    runtime.callbacks = { onContextLost: (...args) => lost.push(args) };
+    runtime.emitState = () => {};
+    // Safari on a Mac, 2026-10-28: three losses in a few hundredths of a second, before anything was drawn.
+    runtime.contextLostDetails = '0 textures, 0 geometries, open 0 min, Apple GPU';
+    runtime.contextLosses = [1000, 1010, 1020];
+    runtime.contextLostAt = 1020;
+    return { runtime, lost };
+  };
+  const opening = looping();
+  opening.runtime.open = () => new Promise(() => {}); // still loading the opening view
+  const init = opening.runtime.init();
+  opening.runtime.stopLooping();
+  await assert.rejects(init, error => error.graphics === 'loop' && error.details === '0 textures, 0 geometries, open 0 min, Apple GPU, lost 3 times in 0.0 s');
+  assert.deepEqual(opening.lost, [], 'the page reports it with its start-up failures, once');
+  assert.equal(opening.runtime.state.graphicsLost, undefined);
+
+  const shown = looping();
+  shown.runtime.open = async () => {};
+  await shown.runtime.init();
+  shown.runtime.stopLooping();
+  assert.deepEqual(shown.lost, [['0 textures, 0 geometries, open 0 min, Apple GPU, lost 3 times in 0.0 s', true]], 'reported as a loop');
+  assert.equal(shown.runtime.state.graphicsLost, true);
+  assert.equal(shown.runtime.state.graphicsLoop, true);
+});
+
+test('a stop waits 20 s for a reconstruction that never comes, and later stops do not wait again', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { runtime, dispose } = await runtimeHarness(true, 75);
+  t.after(dispose);
+  runtime.state.guided = true;
+  runtime.state.loading = { label: 'Ready', progress: 1, ready: true };
+  const missing = [];
+  runtime.callbacks = { onPartMissing: (...args) => missing.push(args) };
+  for (const index of [1, 2]) runtime.tour.spaces[0].tourpoints[index] = { targetType: 'FREE', viewMode: 'ORBIT', reconstruction: true,
+    position: { x: 200, y: 50, z: 400 }, rotation: { azimuth: 30, polar: -30 }, distance: 1000 };
+  const model = fakeReconstruction();
+  model.ready = false;
+  model.busy = true;
+  model.load = () => new Promise(() => {}); // a network that holds the connection open
+  runtime.reconstruction = model;
+  runtime.sceneGraph = { setViewMode() {}, showOnly() {}, restoreNavigationTransition() {}, getRaycastObjects: () => [], setCaptureOpacity() {}, captureReplaced: false };
+  runtime.annotations = { show() {} };
+  runtime.applyExperienceForPoint = () => {};
+  let arrived = false;
+  const navigation = runtime.goTo(0, 1).then(() => { arrived = true; });
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  t.mock.timers.tick(19000);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(arrived, false, 'still waiting at 19 s');
+  t.mock.timers.tick(1000);
+  await navigation;
+  assert.equal(runtime.state.activePointIndex, 1);
+  assert.match(runtime.state.navigationError, /didn't load on this network/);
+  assert.deepEqual(missing, [['reconstruction', 'still loading after 20 s']]);
+  runtime.cameraTween = null; runtime.isNavigating = false; runtime.state.navigating = false;
+  await runtime.goTo(0, 2);
+  assert.equal(runtime.state.activePointIndex, 2, 'the next stop goes on at once');
+  assert.match(runtime.state.navigationError, /didn't load on this network/);
+  assert.equal(missing.length, 1);
 });
 
 test('an authored free orbit frames its own target and preserves its extent in portrait', async () => {

@@ -58,7 +58,38 @@ from Matterport into `input/matterport-<model>/` (`scripts/worker/matterport-lin
 best resolution Matterport offers the public, the 50k dollhouse mesh with its textures, the cover picture and
 the Mattertags; see [Matterport viewer archives](matterport-web-archives.md)), and the agent imports it with
 the `sphr-matterport-link` skill. A space Matterport will not open fails with what to fix; Matterport being
-unreachable gives the job back for later. The operator's Discord notices carry the link.
+unreachable gives the job back for later, and the runner then leaves every Matterport link alone for a while
+(5 minutes, doubling up to an hour) while uploads go on; a pause Matterport asks for (`Retry-After`) is kept.
+The operator's Discord notices carry the link.
+
+### Lists of Matterport links
+
+Customers leaving Matterport often have dozens of spaces. `/account/import` (linked from the sheet) takes a
+pasted list of links or a CSV file of them: links in any column, a `title` or `name` column for titles, each
+space once (`readMatterportList` in `lib/matterport-link.ts`). The customer confirms once that they own the
+spaces or have their owners' permission, and `POST /api/account/imports` keeps the list (tables `imports` and
+`import_items`, `lib/server/imports.ts`). Each link is checked with Matterport as a single link is, three at a
+time; a space that will not open, a combined space, one already in the account or already on its way is left
+out with the reason. A list holds at most `SPHR_IMPORT_MAX_LINKS` links (200).
+
+The links then come over as a queue, each becoming an ordinary space made from a link when its turn comes:
+
+- At most `SPHR_IMPORT_PARALLEL` (1) of an account's list spaces are queued or processing at once, so one
+  customer's list never fills the worker's queue; another customer's job waits behind one of them at most.
+- Lists use at most `SPHR_IMPORT_DAILY` (15) of the account's 20 daily submissions, leaving the rest for the
+  customer's own uploads; the next space waits for the day's window to end.
+- Payment and the free preview work per space as for a single link. Before hosting starts, the first space is
+  the free preview when it is on offer, and otherwise waits for payment so Checkout has a space to bill; the
+  rest wait until hosting starts (`/account/plan?import=<id>`, which returns to the list). With hosting each
+  space joins the subscription as it is made, and a full plan holds the list until the plan has room.
+
+The queue moves when one of its spaces finishes (the worker routes), when the list's page asks, on returning
+from Checkout and once a minute (`instrumentation.ts`). `/account/import/<id>` follows every link (checking,
+waiting with how many come first or when its day starts, processing, ready with a link to open it, or the
+note for one that needs attention) and says what holds the list back, with the button for it. Customers can
+take waiting links off the list or stop the rest. One email says the list was received and one says it is
+done; the spaces of a list send no emails of their own, except a free preview's ready email. The operator
+hears of each list and of its end, and still of each space that needs attention.
 
 ## The free preview
 
@@ -79,7 +110,7 @@ in `preview_grants` in the state database):
   and the plan page (`/account/plan?space=<id>`) say the same.
 - **Limits**, because each run costs agent time. One preview for each account, for good: deleting and adding
   again does not earn another, but a preview deleted before anything was submitted costs nothing and is given back.
-  Up to `SPHR_PREVIEW_MAX_FILES` (100) files and `SPHR_PREVIEW_MAX_GB` (5) gigabytes in the space, enforced when each
+  Up to `SPHR_PREVIEW_MAX_FILES` (500) files and `SPHR_PREVIEW_MAX_GB` (5) gigabytes in the space, enforced when each
   file is registered, so a page or an agent cannot get past them; and `SPHR_PREVIEW_MAX_RUNS` (3) agent runs, held
   jobs not counted. New previews are limited to `SPHR_PREVIEW_DAILY_LIMIT` (10) across the site in any 24 hours and
   `SPHR_PREVIEW_ADDRESS_LIMIT` (5) from one network address. A capture over the limits, a used preview or a spent
@@ -233,6 +264,43 @@ a website and credits). Details are kept by scene ID in `space_info` (`PUT
 /api/admin/scenes/<id>/details` with the revision last read) and appear in the viewer's panel under
 the space's title; the description also becomes the page's description for search and sharing.
 
+## Downloading a space
+
+A space's page (`/account/spaces/<id>`) has *Download everything*, for its owner and team; the
+operator's space list has the same link. `GET /api/admin/scenes/<id>/download` (with
+`canManageScene`) returns one zip, in a folder named after the space:
+
+- the published capture exactly as stored: panorama faces (`faces/<uuid>/face0…5.jpg`) or 360
+  photos (`pano/`), the capture mesh (`mesh/`), splats or point cloud (`splat/`), a model
+  (`model/`) and `preview.jpg`;
+- `bootstrap.json`, the scene file with the owner's title, start view and tags applied and every
+  address of a file in the download replaced by its path there;
+- `tags.json`, `details.json` (title, link, visibility and `space_info`), the team's tours and hunts
+  on the space (`tours/<id>.json`) with the models and skies uploaded to them (`tour-files/`);
+- a `README.txt` that says what each file is and lists the files tags and tours show from other
+  websites, which are named, not fetched.
+
+The unzipped folder opens in the viewer as it is. The viewer reads a path in one of the folders
+above (`faces/`, `pano/`, `mesh/`, `splat/`, `model/`, `tour-files/` or `preview.jpg`) as a file
+beside the scene file it came from (`withConfigBase` in `lib/hosted-assets.ts`); text, absolute
+addresses and `/datasets/` paths stay as they are. Copy the folder into the viewer's `public/` and
+open `/?config=/<folder>/bootstrap.json`, or serve it from any web host and open
+`/?config=https://<host>/<folder>/bootstrap.json` (a host other than the viewer's must allow
+cross-origin reads). The README says the same.
+
+The zip is written as it is sent: files are stored uncompressed with data descriptors, read one at a
+time from storage (`SPHR_CUSTOMER_ASSET_BUCKET`, listed with the application's credentials, which
+gives the exact length up front) or from the scene file's own folder, so a download of any size
+holds only a few chunks in memory, and a slow browser reads storage slowly. A file that storage
+fails to send, or whose connection drops partway, is read again from the byte the zip reached (a
+Range request, which must answer with the rest of a file of the same length), up to four times
+over about 23 seconds, and each retry is logged; a file that is missing or has changed fails the
+download at once. Files over 4 GB and archives with more than 65,535 files get zip64 records. `HEAD` answers with the length (or the
+refusal) without starting it, and the page asks that first. A free preview downloads once it is
+hosted; a space whose billing lapsed after it was paid for still downloads. Four downloads run at
+a time on the site and two per account; responses carry `X-Accel-Buffering: no` so a proxy passes
+them on as they come.
+
 ## Profiles, follows and hearts
 
 Every account has a public profile at `/u/<handle>`, edited at `/account/profile`: a name, a handle,
@@ -320,6 +388,12 @@ SPHR_STRIPE_WEBHOOK_SECRET=whsec_...
 # SPHR_PREVIEW_DAILY_LIMIT=10
 # SPHR_PREVIEW_ADDRESS_LIMIT=5
 
+# Lists of Matterport links: links per list, an account's list spaces queued or processing at once, and the
+# daily submissions (of 20) lists may use.
+# SPHR_IMPORT_MAX_LINKS=200
+# SPHR_IMPORT_PARALLEL=1
+# SPHR_IMPORT_DAILY=15
+
 # Uploads. Without a bucket, files are kept under SPHR_STATE_DIR/uploads.
 SPHR_UPLOAD_BUCKET=example-customer-uploads
 SPHR_UPLOAD_MAX_GB=50                         # per space
@@ -329,7 +403,7 @@ SPHR_UPLOAD_MAX_GB=50                         # per space
 SPHR_WORKER_TOKEN=...
 
 # Published customer spaces: their public, non-listable asset host, and the bucket the
-# application may delete from when a customer deletes a space.
+# application lists and reads for downloads and deletes from when a customer deletes a space.
 SPHR_CUSTOMER_ASSET_BASE_URL=https://storage.googleapis.com/example-customer-assets/sphr
 SPHR_CUSTOMER_ASSET_BUCKET=example-customer-assets
 # SPHR_CUSTOMER_ASSET_PREFIX=sphr
@@ -565,6 +639,12 @@ node scripts/worker/agent-runner.mjs fail <job> "What to upload instead"
 node scripts/worker/agent-runner.mjs release <job>          # back to the queue
 ```
 
+The runner sends a job's outcome again for about eight minutes while the application cannot be reached or
+answers with a server error, since an outcome that never arrives leaves the job running until its lease ends
+and a customer's list of Matterport spaces waiting behind it. A published space whose result is refused
+outright (a proxy may turn the message away) is held instead, with the `publish` command that reports it
+again; the customer sees it as held and the next space of a list starts.
+
 Before it downloads a job's files, the runner checks that the image and network named in a `docker run`
 agent command exist (`node scripts/worker/agent-runner.mjs check` does the same by hand). A worker that
 cannot start agents, or an agent that exits without writing anything to `output/`, is a problem on our side,
@@ -621,6 +701,29 @@ and leaves `SPHR_AGENT_HOME` unset so the agent's home is inside the job folder.
 lists every connection the sandbox attempted. The runner never follows symlinks in what the agent writes,
 and gVisor (`--runtime runsc`) adds a user-space kernel when it is installed.
 
+### Updating a worker
+
+A worker runs the scripts of its own checkout, so a change to `scripts/worker/`, the trusted scripts it copies at
+start (`catalog.py`, `publish.py`, `validate-package.mjs`) or `.agents/` reaches jobs only once that checkout has it
+and the runner restarts. Releasing the application (`vm-release.sh`) never touches a worker. The production worker
+(`siracusa-gpu`) is a checkout with no remote at `/home/lrh/spacery-worker` on `main`, run by the user service
+`spacery-worker` (`systemctl --user`, log `local/worker.log`), reached as `lrh-siracusa` over Tailscale:
+
+```sh
+git push lrh-siracusa:/home/lrh/spacery-worker main:refs/heads/incoming      # from a machine with the commits on main
+ssh lrh-siracusa
+cd /home/lrh/spacery-worker
+git status --short && git log --oneline incoming..main                       # anything listed is the worker's own (learned skills)
+git merge --ff-only incoming      # if it refuses: fetch the worker's commits back first, or `git rebase incoming`
+/usr/bin/node --test scripts/test-agent-runner.mjs scripts/test-matterport-link.mjs   # the Node (18) the service runs
+tail -5 local/worker.log          # restart between jobs: a job cut off waits out its lease (12 hours) before it runs again
+systemctl --user restart spacery-worker && sleep 5 && tail -3 local/worker.log   # "runner siracusa-gpu waiting for jobs"
+```
+
+Within five minutes the runner posts its health check, and the team channel hears *Processing paused* if it cannot
+start agents. Only the runner's scripts and skills change this way; the agent images (`sphr-agent`,
+`sphr-agent-gpu`) are rebuilt only when their Dockerfiles change.
+
 ### Skills the agent learns
 
 When a job needs a method no skill describes, the agent builds the tool in the job folder and
@@ -664,6 +767,8 @@ All requests carry `Authorization: Bearer $SPHR_WORKER_TOKEN`.
 
 ```sh
 npm run test:accounts
+npm run test:zip
+npm run test:download
 npm run test:accounts-routes
 npm run typecheck
 npm run build
@@ -675,7 +780,7 @@ stand-in for the Stripe API. `test:accounts-routes` starts a development server 
 stand-ins for Stripe, the three identity providers and an SMTP server, then exercises
 sign-up, verification, every sign-in method, the free preview and its limits, Checkout on each plan and webhooks, full plans
 and plan changes, pausing and resuming hosting, resumable
-uploads, customer isolation, private viewing and editing, and the agent runner. Run it
+uploads, customer isolation, private viewing and editing, downloading a space, and the agent runner. Run it
 in a checkout without local capture packages, because it installs a test package into
 `public/datasets` and removes it afterwards. Test live providers and Stripe test mode on
 a staging origin before enabling production keys.

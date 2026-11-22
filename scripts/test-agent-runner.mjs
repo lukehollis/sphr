@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,15 +16,21 @@ const runner = fileURLToPath(new URL('./worker/agent-runner.mjs', import.meta.ur
 const field = (number, bytes) => Buffer.concat([Buffer.from([number * 8 + 2, bytes.length]), bytes]);
 const dam = field(1, Buffer.concat([field(1, Buffer.alloc(0)), field(4, Buffer.from('m_50k_000.jpg'))]));
 
-/** Matterport's model graph and CDN, served from the stand-in application's own address. `model` is 'ok', 'missing' or 'down'. */
+/**
+ * Matterport's model graph and CDN, served from the stand-in application's own address. `model` is 'ok', 'missing',
+ * 'down', 'skipped' (a second photo Matterport has no image for) or 'none' (only that photo).
+ */
 function fakeMatterport(origin, model, request, text, response) {
   if (model === 'down') { response.writeHead(503); return response.end('busy'); }
   const body = JSON.parse(text);
   const cdn = `${origin}/cdn`;
+  const photo = { id: 'l1', index: 0, neighbors: model === 'skipped' ? ['l2'] : [],
+    pano: { sweepUuid: 's1', skyboxes: [{ resolution: '2k', status: 'available', urlTemplate: `${cdn}/pan/2k/~/s1_skybox<face>.jpg?t=signed` }] } };
+  const imageless = { id: 'l2', index: 1, neighbors: ['l1'], pano: null };
   const answer = body.operationName === 'GetMattertags' ? { data: { model: { id: 'MD4iVby1G8k', mattertags: [] } } }
     : model === 'missing' ? { data: { root: null, model: null }, errors: [{ message: 'Not Found' }] }
-    : { data: { root: { id: 'MD4iVby1G8k', name: 'Pyramid' }, model: { id: 'MD4iVby1G8k', locations: [{ id: 'l1', index: 0, neighbors: [],
-      pano: { sweepUuid: 's1', skyboxes: [{ resolution: '2k', status: 'available', urlTemplate: `${cdn}/pan/2k/~/s1_skybox<face>.jpg?t=signed` }] } }],
+    : { data: { root: { id: 'MD4iVby1G8k', name: 'Pyramid' }, model: { id: 'MD4iVby1G8k',
+      locations: model === 'none' ? [imageless] : model === 'skipped' ? [photo, imageless] : [photo],
       assets: { meshes: [{ id: 'm', status: 'available', format: 'dam', resolution: '50k', url: `${cdn}/m_50k.dam?t=signed` }],
         textures: [{ status: 'available', quality: 'high', resolution: '50k', urlTemplate: `${cdn}/~/tex/m_50k_<texture>.jpg?t=signed` }] } } } };
   response.writeHead(200, { 'Content-Type': 'application/json' });
@@ -33,9 +39,10 @@ function fakeMatterport(origin, model, request, text, response) {
 
 /**
  * One queued job with a five-byte upload, or, with `matterport`, a space made from a Matterport link (served by the
- * same stand-in); counts downloads and records every action and health check the runner posts.
+ * same stand-in); counts downloads and records every action and health check the runner posts. `refuse` answers the
+ * first `times` posts of one action with `status`, as a proxy or a restarting application would.
  */
-async function fakeApp({ defer = true, matterport } = {}) {
+async function fakeApp({ defer = true, matterport, refuse } = {}) {
   const job = { id: '0123456789abcdef', status: 'queued', sceneId: 'abcdef123456', slug: 'customer-abc123def456', preview: false,
     space: { id: 'abc123def456', title: 'Test space', notes: null, output: 'auto', reprocessing: false },
     uploads: matterport ? [] : [{ id: 'u1', name: 'capture.zip', size: 5, type: 'application/zip', source: { url: '/api/worker/uploads/u1' } }],
@@ -56,6 +63,10 @@ async function fakeApp({ defer = true, matterport } = {}) {
     const body = JSON.parse(text);
     if (request.url === '/api/worker/health') { app.health.push(body); return send(200, { ok: true }); }
     if (body.action !== 'progress') app.actions.push(body);
+    if (refuse && body.action === refuse.action && refuse.times-- > 0) {
+      response.writeHead(refuse.status, { 'Content-Type': 'text/html' });
+      return response.end('<html><title>Attention Required!</title></html>');
+    }
     if (body.action === 'claim') { job.status = 'running'; return send(200, { job }); }
     if (body.action === 'defer' && !defer) return send(400, { error: 'Unknown action.' });
     job.status = ['defer', 'release'].includes(body.action) ? 'queued' : body.action;
@@ -67,6 +78,10 @@ async function fakeApp({ defer = true, matterport } = {}) {
   return app;
 }
 
+const fakeAgent = fileURLToPath(new URL('./test-support/fake-agent.mjs', import.meta.url));
+// The stand-in agent builds a real package with sharp; a worker's checkout may run without the app's dependencies.
+const packages = existsSync(fileURLToPath(new URL('../node_modules/sharp', import.meta.url))) || 'the stand-in agent needs npm ci (sharp)';
+
 /** Runs one pass of the runner with `command` as the agent command; `options.env` adds to its environment. */
 async function runOnce(command, options = {}) {
   const app = await fakeApp(options);
@@ -75,7 +90,8 @@ async function runOnce(command, options = {}) {
     const child = spawn(process.execPath, [runner, 'run', '--once'], { stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH,
       SPHR_WORKER_URL: app.origin, SPHR_WORKER_TOKEN: 'x'.repeat(40), SPHR_WORKER_NAME: 'test-worker', SPHR_WORKER_DIR: dir,
       SPHR_AGENT_ISOLATION: 'container', SPHR_AGENT_COMMAND: JSON.stringify(command), SPHR_WORKER_DISK_RESERVE_GB: '0',
-      SPHR_MATTERPORT_TEST_BASE: app.origin, ...options.env } });
+      SPHR_MATTERPORT_TEST_BASE: app.origin, SPHR_WORKER_REPORT_RETRY_MS: '20', SPHR_WORKER_PUBLISH: 'local',
+      SPHR_WORKER_LOCAL_DATASETS: path.join(dir, 'published'), ...options.env } });
     let output = '';
     child.stdout.on('data', chunk => { output += chunk; });
     child.stderr.on('data', chunk => { output += chunk; });
@@ -144,6 +160,27 @@ test('a Matterport link is downloaded by the runner, and the agent finds the spa
   assert.equal(run.downloads, 0, 'no uploads to fetch');
 });
 
+test('a Matterport photo without an image is left out, and the finished space says how many', { skip: packages === true ? false : packages }, async () => {
+  const run = await runOnce([process.execPath, fakeAgent, '{job}'], { matterport: 'skipped' });
+  assert.deepEqual(actions(run), ['claim', 'complete'], run.output);
+  assert.equal(run.actions[1].message, 'Built a panorama tour from your 360 photo. 1 of the 2 360 photos on Matterport had no image there, so it was left out, with the links to it.');
+  assert.match(run.output, /leaving out 1 of 2 360 photos that have no available image on Matterport/);
+});
+
+test('the agent learns from job.json how many Matterport photos were left out', async () => {
+  const look = 'grep -q \'"skippedSweeps": 1\' job.json && grep -q \'"skipped": 1\' input/matterport-MD4iVby1G8k/link.json'
+    + ' && printf \'{"status":"failed","message":"counted"}\' > output/result.json';
+  const run = await runOnce(['sh', '-c', look], { matterport: 'skipped' });
+  assert.deepEqual(actions(run), ['claim', 'fail'], run.output);
+  assert.equal(run.actions[1].message, 'counted', run.output);
+});
+
+test('a Matterport space with no photo it has an image for is reported to the customer without starting the agent', async () => {
+  const run = await runOnce(['sh', '-c', 'echo started > output/progress.log'], { matterport: 'none' });
+  assert.deepEqual(actions(run), ['claim', 'fail'], run.output);
+  assert.match(run.actions[1].message, /^None of the 1 360 photos of this Matterport space has an image Matterport will share/);
+});
+
 test('a Matterport space that does not open is reported to the customer without starting the agent', async () => {
   const run = await runOnce(['sh', '-c', 'echo started > output/progress.log'], { matterport: 'missing' });
   assert.deepEqual(actions(run), ['claim', 'fail'], run.output);
@@ -154,4 +191,18 @@ test('a Matterport that cannot be reached gives the job back for later', async (
   const run = await runOnce(['sh', '-c', 'exit 0'], { matterport: 'down' });
   assert.deepEqual(actions(run), ['claim', 'defer'], run.output);
   assert.match(run.actions[1].message, /Matterport answered 503/);
+  assert.match(run.output, /Matterport turned this worker away: .*Matterport links wait until/, 'the links waiting to come from Matterport wait together');
+});
+
+test('a result the application cannot take at first is sent again, not left running for hours', async () => {
+  const run = await runOnce(['sh', '-c', 'printf \'{"status":"failed","message":"Upload a capture."}\' > output/result.json'], { refuse: { action: 'fail', times: 2, status: 503 } });
+  assert.deepEqual(actions(run), ['claim', 'fail', 'fail', 'fail'], run.output);
+  assert.match(run.output, /could not report "fail" \(HTTP 503\); trying again/);
+  assert.equal(run.code, 0, run.output);
+});
+
+test('a published space whose report is refused waits for an operator, with how to report it again', { skip: packages === true ? false : packages }, async () => {
+  const run = await runOnce([process.execPath, fakeAgent, '{job}'], { refuse: { action: 'complete', times: 1, status: 403 } });
+  assert.deepEqual(actions(run), ['claim', 'complete', 'hold'], run.output);
+  assert.match(run.actions[2].message, /^The space was published, but reporting it was refused \(HTTP 403\)\. Report it again with: agent-runner\.mjs publish 0123456789abcdef$/);
 });

@@ -31,7 +31,7 @@ import { effectEntries, effectEntry, lookEntries, lookEntry, shapeEntries, shape
 import { resolveParams, skyTurnToward, waitsForCue, type ParamSpec, type SkyKind, type SkyMeta } from "@/lib/experience/registry";
 import { EARTH_RANGE, LOOK_TRANSITIONS, newId, SKY_RANGES, type EarthPlace, type EffectInstance, type Experience, type ExperienceKind, type ExperienceStop, type LookTransition, type PlacedObject, type StopLook, type StopSky, type Vec3 } from "@/lib/experience/types";
 import { parseExperience } from "@/lib/experience/validate";
-import { placeObjectAt } from "@/lib/experience/placement";
+import { farFinds, placeObjectAt } from "@/lib/experience/placement";
 import { matchModel, stem } from "@/lib/experience/library-search";
 import type { LibraryModel } from "@/lib/experience/library";
 
@@ -241,6 +241,8 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
   }, [thinking]);
 
   const activeStop = state ? draft.stops[state.activePointIndex] : undefined;
+  // Clues whose find stands so far from where they start that players may never get past them.
+  const farAway = new Map(state && draft.kind === "hunt" ? farFinds(draft, (nodeId) => session.current?.nodePosition(nodeId)).map((item) => [item.stopId, item.distance]) : []);
 
   // ---- Agent ----
   async function askAgent() {
@@ -770,6 +772,7 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
                     <button type="button" className={ROW_BUTTON} aria-expanded={open} onClick={() => { setOpenStop(open ? null : stop.id); void session.current?.goToStop(index); }}>
                       <span className={cn(MEDIA, "text-xs font-semibold tabular-nums", current && "bg-info text-neutral-950 group-data-[state=open]/card:bg-info group-data-[state=open]/card:text-neutral-950")}>{index + 1}</span>
                       <span className="min-w-0 flex-1 truncate">{stop.title || (hunt ? "Untitled clue" : "Untitled stop")}</span>
+                      {farAway.has(stop.id) && <Badge variant="outline" className="shrink-0 border-amber-500/40 bg-amber-500/10 text-amber-300 tabular-nums">{farAway.get(stop.id)} m away</Badge>}
                       <ChevronDown aria-hidden="true" className={CHEVRON} />
                     </button>
                     <span className="flex">
@@ -787,6 +790,8 @@ export default function TourBuilder({ scene, edits, initial, saved: initialSaved
                           <Choice value={stop.find?.objectId ?? ""} onChange={(value) => patchStop(stop.id, { find: value ? { ...stop.find, objectId: value } : undefined })}
                             items={[{ value: "", label: "Choose an object" }, ...draft.objects.map((object) => ({ value: object.id, label: object.name }))]} />
                         </LabeledField>
+                        {farAway.has(stop.id) && <p role="note" className="flex gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs leading-relaxed text-amber-200 animate-in fade-in">
+                          <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />This object is {farAway.get(stop.id)} meters from where the clue starts, so players may never find it. Move it nearer, or start the clue closer to it.</p>}
                         <LabeledField label="Hint"><Textarea rows={2} className="min-h-16" value={stop.find?.hint ?? ""} maxLength={1000} disabled={!stop.find} onChange={(event) => stop.find && patchStop(stop.id, { find: { ...stop.find, hint: event.target.value } })} /></LabeledField>
                         <LabeledField label="When it is found"><Textarea rows={3} className="min-h-20" value={stop.find?.found ?? ""} maxLength={4000} disabled={!stop.find} onChange={(event) => stop.find && patchStop(stop.id, { find: { ...stop.find, found: event.target.value } })} /></LabeledField>
                       </>}
