@@ -6,7 +6,9 @@ import { checkAuthorization, consentToken, returnsTo } from "@/lib/server/agent-
 import { siteBrand } from "@/lib/server/brand";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Connect an agent", robots: { index: false, follow: false }, referrer: "no-referrer" as const };
+// No referrer override: under no-referrer, browsers send "Origin: null" with the form's POST and the same-origin check in
+// ./decision refuses every choice. The site's same-origin policy already keeps the query away from other sites.
+export const metadata = { title: "Connect an agent", robots: { index: false, follow: false } };
 
 /**
  * The authorization endpoint of agents' OAuth sign-in. The person, signed in, sees which app asks for their account
