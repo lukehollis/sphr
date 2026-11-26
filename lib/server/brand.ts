@@ -3,6 +3,11 @@ export function siteBrand() {
   return process.env.SPHR_OPERATOR_NAME?.trim() || "SPHR";
 }
 
+/** The site's name in lowercase for machines: the MCP server's name and its OAuth scope ("spacery" for Spacery). */
+export function siteSlug() {
+  return siteBrand().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "sphr";
+}
+
 /** The site's public origin, for links made outside a request (emails from webhooks and sweeps). */
 export function siteOrigin() {
   return new URL(process.env.SPHR_PUBLIC_URL || "http://localhost:3002").origin;

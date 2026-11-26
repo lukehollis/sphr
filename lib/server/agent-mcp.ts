@@ -1,6 +1,7 @@
 import { allowAttempt } from "./admin-store";
-import { claimAgentLink, createAgentLink, deleteAgentToken, saveMcpSecret, userFromAgentToken, type McpSecret } from "./accounts-store";
-import { attemptKey, clientAddress, publicOrigin } from "./accounts";
+import { claimAgentLink, createAgentLink, deleteAgentToken, readUser, saveMcpSecret, userFromAgentToken, type McpSecret } from "./accounts-store";
+import { attemptKey, clientAddress, delegateRequest, publicOrigin } from "./accounts";
+import { revokeGrant, type OAuthAgent } from "./agent-oauth";
 import { siteBrand } from "./brand";
 import { GET as listSpacesRoute, POST as addSpaceRoute } from "@/app/api/account/spaces/route";
 import { GET as readSpaceRoute, PATCH as editSpaceRoute } from "@/app/api/account/spaces/[id]/route";
@@ -20,14 +21,16 @@ import type { experienceCatalog } from "@/lib/experience/catalog";
 // connector URL). They cannot read the person's disk, so they either upload files they hold
 // themselves, in the same resumable chunks the browser uses, or send the person to the space's page
 // to drop the files. Every call runs the account routes in-process with the agent's token, so
-// limits, billing and validation are the browser's own.
+// limits, billing and validation are the browser's own. An agent that signed in with OAuth is linked
+// from the start (`oauth`); its access token is for /mcp alone, so the routes get its account directly.
 
-export type McpContext = { request: Request; client: string; token?: string; sessionId?: string; secret: McpSecret };
+export type McpContext = { request: Request; client: string; token?: string; sessionId?: string; secret: McpSecret; oauth?: OAuthAgent };
 type Hints = { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
 type Tool = { name: string; title: string; annotations: Hints; description: string; inputSchema: object; run: (args: Record<string, unknown>, context: McpContext) => Promise<string> };
 
 class Problem extends Error {
-  constructor(message: string, public status?: number, public data?: Record<string, unknown>) { super(message); }
+  /** `signIn`: the agent is not linked, so a client with its own sign-in prompt may show it. */
+  constructor(message: string, public status?: number, public data?: Record<string, unknown>, public signIn = false) { super(message); }
 }
 
 const spaceIdSchema = { type: "string", description: "The space ID (12 hexadecimal characters) from create_space or space_status." };
@@ -49,15 +52,17 @@ function money(amount: number, currency: string) {
 /** Runs an account route as the linked agent. */
 async function call(context: McpContext, handler: (request: Request, extra: never) => Promise<Response>, path: string,
   { method = "GET", body, id }: { method?: string; body?: object; id?: string } = {}) {
-  if (!context.token) throw new Problem(`This agent is not linked to a ${siteBrand()} account yet. Call link_account first.`, 401);
+  if (!context.token) throw new Problem(`This agent is not linked to a ${siteBrand()} account yet. Call link_account first.`, 401, undefined, true);
   const url = new URL(path, publicOrigin(context.request));
   const request = new Request(url, { method, headers: { Authorization: `Bearer ${context.token}`, ...(method !== "GET" ? { "Content-Type": "application/json" } : {}),
     "X-Real-IP": context.request.headers.get("x-real-ip") ?? "local" }, body: method !== "GET" ? JSON.stringify(body ?? {}) : undefined });
+  if (context.oauth) delegateRequest(request, context.oauth.user);
   const response = await handler(request, { params: Promise.resolve({ id: id ?? "" }) } as never);
   const data = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (response.status === 401) {
+    if (context.oauth) throw new Problem(`This connection to ${siteBrand()} has ended. Connect it again in the app.`, 401, undefined, true);
     if (context.sessionId) saveMcpSecret(context.sessionId, {});
-    throw new Problem(`This agent is no longer linked to the account. Call link_account to link it again.`, 401);
+    throw new Problem(`This agent is no longer linked to the account. Call link_account to link it again.`, 401, undefined, true);
   }
   // Something a free preview does not cover: the person starts hosting on the plan page, or the agent offers Checkout (set_visibility does).
   const gate = typeof data.gate === "string" && typeof data.plan === "string" ? ` The person starts hosting at ${publicOrigin(context.request)}${data.plan}.` : "";
@@ -94,6 +99,11 @@ function describeSpace(context: McpContext, space: any) {
 
 async function linkAccount(args: Record<string, unknown>, context: McpContext) {
   const brand = siteBrand();
+  if (context.oauth) {
+    // Signing in with OAuth linked this connection already.
+    const user = readUser(context.oauth.user.id) ?? context.oauth.user;
+    return `Already linked to the ${brand} account ${user.email}: this connection signed in with ${brand}.${user.emailVerified ? "" : " The email address is not confirmed yet, so ask the person to click the link in the confirmation email before creating a space."}`;
+  }
   if (context.token) {
     const user = userFromAgentToken(context.token);
     if (user) return `Already linked to the ${brand} account ${user.email}.`;
@@ -207,7 +217,9 @@ async function uploadFiles(args: Record<string, unknown>, context: McpContext) {
       body: { name: file.name, size: file.size, ...(typeof file.type === "string" ? { type: file.type } : {}) } });
     const url = new URL(result.url, publicOrigin(context.request));
     started.push({ name: result.upload.name, size: result.upload.size, upload_id: result.upload.id, url: url.href, chunk_size: result.chunkSize,
-      ...(url.origin === publicOrigin(context.request) ? { note: "This URL is on the site itself, so send the same Authorization header." } : {}) });
+      ...(url.origin === publicOrigin(context.request) ? { note: context.oauth
+        ? "This URL is on the site itself and takes only a token linked with a code, which this connection does not have, so give the person the space's page to drop the files."
+        : "This URL is on the site itself, so send the same Authorization header." } : {}) });
   }
   return [`Started ${started.length} upload${started.length === 1 ? "" : "s"}. For each file, send its bytes with HTTP PUT to its url in pieces of chunk_size bytes`,
     "(the last piece may be smaller), in order, each with the header Content-Range bytes START-END/SIZE (END is inclusive).",
@@ -357,6 +369,10 @@ async function shareTour(args: Record<string, unknown>, context: McpContext) {
 }
 
 async function unlinkAccount(_args: Record<string, unknown>, context: McpContext) {
+  if (context.oauth) {
+    revokeGrant(context.oauth.grantId);
+    return `Unlinked from ${context.oauth.user.email}. The person connects ${siteBrand()} again in this app to use it.`;
+  }
   const user = context.token ? userFromAgentToken(context.token) : undefined;
   if (context.token) deleteAgentToken(context.token);
   if (context.sessionId) saveMcpSecret(context.sessionId, {});
@@ -423,7 +439,7 @@ export function hostedInstructions() {
   const local = process.env.SPHR_AGENT_CONNECTOR_URL?.trim();
   return `${brand} hosts 3D captures (laser scans and E57 files, Matterport exports, Gaussian splats, 360 photos and video, meshes, photo sets) as virtual spaces with guided tours that are shared with a link.
 
-This connector runs on the ${brand} server, so it cannot read files on the person's computer. Link the account with link_account (the person approves a code in their browser) and create one space per capture. The account's first space is a free private preview, so upload and process it with no payment; when the result is ready, show the person, and offer hosting (list_plans) to publish it with a public link and embed or to keep it past the preview. A later space, or a preview that is used up, returns a Stripe Checkout link for the person to pay, then wait_for_payment. Upload files you hold yourself with upload_files and finish_upload. For files on the person's own computer or phone, give them the space's page, where they drop the files and processing starts on its own.${local ? ` If you can run commands on the person's computer, the local connector uploads big files for them (${local}).` : ""} ${brand} emails the person when the space is ready. Never ask for passwords or card details.
+This connector runs on the ${brand} server, so it cannot read files on the person's computer. Link the account with link_account (the person approves a code in their browser; a connection that signed in with ${brand} is linked already) and create one space per capture. The account's first space is a free private preview, so upload and process it with no payment; when the result is ready, show the person, and offer hosting (list_plans) to publish it with a public link and embed or to keep it past the preview. A later space, or a preview that is used up, returns a Stripe Checkout link for the person to pay, then wait_for_payment. Upload files you hold yourself with upload_files and finish_upload. For files on the person's own computer or phone, give them the space's page, where they drop the files and processing starts on its own.${local ? ` If you can run commands on the person's computer, the local connector uploads big files for them (${local}).` : ""} ${brand} emails the person when the space is ready. Never ask for passwords or card details.
 
 Tours and scavenger hunts are built on a space (the person's own or one of ${brand}'s public spaces) and get their own link: find_tour_spaces, create_tour, then draft_tour with what the person wants in plain words and wait_for_tour; ${brand}'s tour agent sees the space, writes stops, places library models, effects, sound, looks (line drawing, blueprint, film noir and more, with transitions) and skies (a sunset, a storm, the Milky Way behind the space) and saves. Refine with get_tour and save_tour, find models with search_models, and share_tour when the person wants a link.`;
 }
@@ -433,7 +449,7 @@ export async function runHostedTool(name: string, args: Record<string, unknown>,
   if (!tool) return { error: `Unknown tool ${name}` } as const;
   try { return { text: await tool.run(args, context) } as const; }
   catch (error) {
-    if (error instanceof Problem) return { text: error.message, isError: true } as const;
+    if (error instanceof Problem) return { text: error.message, isError: true, signIn: error.signIn } as const;
     console.error(`Hosted MCP tool ${name} failed:`, error instanceof Error ? error.message : error);
     return { text: "Something went wrong on the server. Try again.", isError: true } as const;
   }

@@ -57,10 +57,13 @@ Antigravity).
 
 ## Agents in the cloud
 
-Meta Muse, claude.ai, ChatGPT, grok.com and other apps that take a connector URL can add the hosted
-connector at {{url}}/mcp. It cannot read files on the person's computer. It links the account, handles
-Checkout and takes files the agent holds itself (photos or video the person shared with it) through
-resumable uploads, and for files on the person's own devices it gives them a page to drop them on.
+claude.ai, ChatGPT, Meta Muse, grok.com and other apps that take a connector URL can add the hosted
+connector at {{url}}/mcp. claude.ai and ChatGPT need only that address. They ask the person to sign in
+to {{name}} and allow the connection, and there is no code to approve. Other apps link the account with a
+code the person approves in their browser. The hosted connector cannot read files on the person's
+computer. It handles Checkout and takes files the agent holds itself (photos or video the person shared
+with it) through resumable uploads, and for files on the person's own devices it gives them a page to
+drop them on.
 
 ## Publish a capture
 

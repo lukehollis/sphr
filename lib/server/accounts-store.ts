@@ -52,6 +52,20 @@ function store() {
     CREATE INDEX IF NOT EXISTS team_members_team ON team_members(team_id);
     CREATE TABLE IF NOT EXISTS preview_grants (user_id TEXT PRIMARY KEY, space_id TEXT UNIQUE, granted TEXT NOT NULL, ready TEXT,
       max_files INTEGER, max_bytes INTEGER, note TEXT, hosted TEXT);
+    -- Agents that sign in with OAuth (agent-oauth.ts): registered clients, single-use codes, one grant per connection
+    -- and its tokens. Codes and tokens are kept only as SHA-256 hashes. Grant IDs are never reused (AUTOINCREMENT),
+    -- so a code or a page that names a revoked grant can never reach a newer one.
+    CREATE TABLE IF NOT EXISTS agent_oauth_clients (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirect_uris TEXT NOT NULL, created TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS agent_oauth_clients_created ON agent_oauth_clients(created);
+    CREATE TABLE IF NOT EXISTS agent_oauth_codes (hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      redirect_uri TEXT NOT NULL, redirect_sent INTEGER NOT NULL, challenge TEXT NOT NULL, resource TEXT NOT NULL, scope TEXT NOT NULL,
+      expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, grant_id INTEGER);
+    CREATE TABLE IF NOT EXISTS agent_oauth_grants (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, client_id TEXT,
+      label TEXT NOT NULL, scope TEXT NOT NULL, resource TEXT NOT NULL, created TEXT NOT NULL, used TEXT);
+    CREATE INDEX IF NOT EXISTS agent_oauth_grants_user ON agent_oauth_grants(user_id);
+    CREATE TABLE IF NOT EXISTS agent_oauth_tokens (hash TEXT PRIMARY KEY, grant_id INTEGER NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('access','refresh')), expires INTEGER NOT NULL, used TEXT, created TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS agent_oauth_tokens_grant ON agent_oauth_tokens(grant_id);
   `);
   // Databases from before plans were added gain the column; their subscriptions are per space.
   if (!(connection.prepare("PRAGMA table_info(subscriptions)").all() as { name: string }[]).some(column => column.name === "plan")) {
@@ -171,7 +185,7 @@ export async function resetUserPassword(userId: string, password: string) {
     store().prepare("UPDATE users SET password=?, email_verified=1 WHERE id=?").run(digest, userId);
     store().prepare("DELETE FROM user_sessions WHERE user_id=?").run(userId);
     store().prepare("DELETE FROM user_tokens WHERE user_id=?").run(userId);
-    store().prepare("DELETE FROM agent_tokens WHERE user_id=?").run(userId);
+    forgetAgents(userId);
   });
 }
 
@@ -340,7 +354,8 @@ export function deleteMcpSession(id: string) {
   store().prepare("DELETE FROM mcp_sessions WHERE id=?").run(hash(id));
 }
 
-export type AgentToken = { id: string; client: string; created: string; used: string | null };
+/** A linked agent on the account page; `oauth` marks a connection that signed in with OAuth instead of a link code. */
+export type AgentToken = { id: string; client: string; created: string; used: string | null; kind?: "oauth" };
 
 export function listAgentTokens(userId: string): AgentToken[] {
   return (store().prepare("SELECT id, client, created, used FROM agent_tokens WHERE user_id=? ORDER BY created DESC").all(userId) as AgentToken[])
@@ -354,6 +369,14 @@ export function deleteAgentToken(token: string | undefined) {
 
 export function revokeAgentToken(userId: string, id: unknown) {
   return typeof id === "string" && store().prepare("DELETE FROM agent_tokens WHERE id=? AND user_id=?").run(id, userId).changes === 1;
+}
+
+/** Every agent of an account stops working: linked tokens, and OAuth connections with their codes and tokens. */
+function forgetAgents(userId: string) {
+  store().prepare("DELETE FROM agent_tokens WHERE user_id=?").run(userId);
+  store().prepare("DELETE FROM agent_oauth_tokens WHERE grant_id IN (SELECT id FROM agent_oauth_grants WHERE user_id=?)").run(userId);
+  store().prepare("DELETE FROM agent_oauth_grants WHERE user_id=?").run(userId);
+  store().prepare("DELETE FROM agent_oauth_codes WHERE user_id=?").run(userId);
 }
 
 export function createOAuthState(provider: string, returnPath: string) {
@@ -401,7 +424,7 @@ export function signInWithIdentity(profile: ExternalProfile) {
         store().prepare("UPDATE users SET password=NULL WHERE id=?").run(id);
         store().prepare("DELETE FROM user_sessions WHERE user_id=?").run(id);
         store().prepare("DELETE FROM user_tokens WHERE user_id=?").run(id);
-        store().prepare("DELETE FROM agent_tokens WHERE user_id=?").run(id);
+        forgetAgents(id);
       }
     }
     store().prepare("INSERT INTO identities(provider, subject, user_id, created) VALUES (?, ?, ?, ?)").run(profile.provider, profile.subject, id, now());

@@ -40,8 +40,10 @@ const nextConfig = {
       { key: "X-Frame-Options", value: "DENY" },
       { key: "Referrer-Policy", value: "same-origin" }
     ];
+    // An agent's OAuth consent page is never framed, so no other site can dress up a click on Allow.
+    const consentPage = [...privatePage, { key: "Content-Security-Policy", value: "frame-ancestors 'none'" }];
     return [{ source: "/admin/:path*", headers: privatePage }, { source: "/account/:path*", headers: privatePage },
-      { source: "/account", headers: privatePage }];
+      { source: "/account", headers: privatePage }, { source: "/oauth/authorize", headers: consentPage }];
   },
   env: {
     SPHR_ASSET_BASE_URL: assetBase,

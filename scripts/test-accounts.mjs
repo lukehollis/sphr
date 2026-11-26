@@ -939,3 +939,60 @@ test('lists of Matterport links: pasted, CSV files with titles, embed code, repe
   assert.deepEqual(list.links.map(link => [link.modelId, link.title]), [['AAAAAAAAAAA', 'Lobby']], 'tabs, and embed code in a cell');
   assert.deepEqual(readMatterportList('').links, []);
 });
+
+test('agents that sign in with OAuth: a connection for the account that allowed it, listed beside linked agents, ended by a password reset', async () => {
+  const oauth = await import('../lib/server/agent-oauth.ts');
+  const { safeReturnPath } = await import('../lib/server/accounts.ts');
+  const { createHash, randomBytes } = await import('node:crypto');
+  const origin = 'https://app.example';
+  const user = await store.createPasswordUser('oauth@example.com', 'password one', null);
+
+  const registered = await (await oauth.registerResponse(new Request(`${origin}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Real-IP': 'unit' },
+    body: JSON.stringify({ client_name: 'Claude', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] }) }))).json();
+  const verifier = randomBytes(32).toString('base64url');
+  const params = new URLSearchParams({ client_id: registered.client_id, response_type: 'code', code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256', resource: `${origin}/mcp`, state: 's' });
+  const checked = oauth.checkAuthorization(params, origin);
+  assert.equal(checked.ok.redirectUri, 'https://claude.ai/api/mcp/auth_callback', 'a client with one redirect URI may leave it out');
+  assert.equal(checked.ok.identity.label, 'Claude');
+  assert.match(oauth.checkAuthorization(new URLSearchParams({ ...Object.fromEntries(params), resource: 'https://other.example/mcp' }), origin).bad, /resource must be https:\/\/app\.example\/mcp/);
+  const session = store.createUserSession(user.id).token;
+  const csrf = oauth.consentToken(session, checked.ok);
+  assert.ok(oauth.validConsentToken(session, checked.ok, csrf));
+  assert.ok(!oauth.validConsentToken(store.createUserSession(user.id).token, checked.ok, csrf), 'the consent token belongs to one session');
+  const code = oauth.issueCode(checked.ok, user);
+  const redirect = new URL(oauth.authorizationRedirect(checked.ok, origin, { code }));
+  assert.deepEqual(Object.fromEntries(redirect.searchParams), { code, state: 's', iss: origin });
+  const tokens = await (await oauth.tokenResponse(new Request(`${origin}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id: registered.client_id }).toString() }), origin)).json();
+  assert.match(tokens.access_token, /^sphr_at_[0-9a-f]{64}$/);
+  assert.equal(oauth.agentForAccessToken(tokens.access_token, origin).user.id, user.id);
+  assert.equal(oauth.agentForAccessToken(tokens.access_token, 'https://elsewhere.example'), undefined, 'a token is for its own resource only');
+  assert.equal(store.userFromAgentToken(tokens.access_token), undefined, 'and never a linked token');
+  const listed = oauth.listLinkedAgents(user.id);
+  assert.deepEqual(listed.map(agent => [agent.client, agent.kind]), [['Claude', 'oauth']]);
+  assert.equal(oauth.revokeAgentGrant('someone-else', listed[0].id), false, 'only its account revokes it');
+
+  await store.resetUserPassword(user.id, 'password two');
+  assert.equal(oauth.agentForAccessToken(tokens.access_token, origin), undefined, 'a password reset ends every connection');
+  assert.deepEqual(oauth.listLinkedAgents(user.id), []);
+
+  // Sign-in returns to the consent page, and only to it.
+  const page = `/oauth/authorize?${params}`;
+  assert.equal(safeReturnPath(page), page);
+  for (const bad of ['/oauth/authorize?<script>', '/oauth/authorize', '//evil.example/oauth/authorize?x=1', '/oauth/authorizex?a=1', `/oauth/authorize?a=1\nb`]) assert.equal(safeReturnPath(bad), '/account', bad);
+
+  // Which agents are asked to sign in before they link: none unless the operator names them.
+  const saved = process.env.SPHR_MCP_OAUTH_CHALLENGE;
+  try {
+    delete process.env.SPHR_MCP_OAUTH_CHALLENGE;
+    assert.equal(oauth.challengedClient('Claude'), false);
+    process.env.SPHR_MCP_OAUTH_CHALLENGE = 'claude, ChatGPT';
+    assert.deepEqual(['Claude', 'ChatGPT', 'Meta Muse', 'An agent'].map(oauth.challengedClient), [true, true, false, false]);
+    process.env.SPHR_MCP_OAUTH_CHALLENGE = '*';
+    assert.equal(oauth.challengedClient('Meta Muse'), true);
+  } finally {
+    if (saved === undefined) delete process.env.SPHR_MCP_OAUTH_CHALLENGE; else process.env.SPHR_MCP_OAUTH_CHALLENGE = saved;
+  }
+  assert.equal(oauth.challenge(origin), 'Bearer resource_metadata="https://app.example/.well-known/oauth-protected-resource", scope="sphr"');
+});

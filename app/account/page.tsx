@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import AccountDashboard from "@/components/AccountDashboard";
-import { listAgentTokens, listCustomerSpaces, readSubscription, readUser } from "@/lib/server/accounts-store";
+import { listCustomerSpaces, readSubscription, readUser } from "@/lib/server/accounts-store";
+import { listLinkedAgents } from "@/lib/server/agent-oauth";
 import { accountsEnabled, currentUser } from "@/lib/server/accounts";
 import { applyCheckoutSession, billingEnabled, readPlans, syncQuantity, syncSubscription } from "@/lib/server/billing";
 import { describeAccount, describeSpace } from "@/lib/server/customer-spaces";
@@ -42,6 +43,6 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
     : params.checkout && !spaces.length ? "Payment received. Your plan is active: results show every player, and the agent drafts tours as often as you like."
     : params.checkout ? "Payment received. Add your files to each space." : undefined;
   return <AccountDashboard brand={siteBrand()} account={describeAccount(fresh)} spaces={spaces} plans={await readPlans()} notice={notice}
-    fromCheckout={typeof params.checkout === "string"} openUpload={params.upload === "1"} agents={listAgentTokens(fresh.id)} tours={await describeTours(fresh.id)}
+    fromCheckout={typeof params.checkout === "string"} openUpload={params.upload === "1"} agents={listLinkedAgents(fresh.id)} tours={await describeTours(fresh.id)}
     following={await followingTours(fresh.id)} imports={listImports(fresh.id).map(summarizeImport)} />;
 }

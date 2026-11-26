@@ -185,8 +185,56 @@ Checkout in the customer's browser; the agent never handles card details. Checko
 agent returns to a page that tells the customer to go back to it. A hosted session keeps its link
 code and token sealed with a key derived from the session ID, which only the agent holds.
 
+### Agents that sign in with OAuth
+
+Apps that take a connector address and support MCP authorization (claude.ai, ChatGPT, Cursor, Claude Code
+and others) can sign in instead of linking with a code. `lib/server/agent-oauth.ts` is the OAuth 2.1
+authorization server for `/mcp`:
+
+- `/.well-known/oauth-protected-resource` (and `…/mcp`) names `<origin>/mcp` as the resource, this site
+  as its authorization server, and the site's name in lowercase as the one scope. It links
+  `SPHR_AGENT_CONNECTOR_URL` as the documentation when that is set.
+- `/.well-known/oauth-authorization-server` (and `…/mcp`) lists `/oauth/authorize`, `/oauth/token`,
+  `/oauth/register` and `/oauth/revoke`. Clients are public (no secret) and use PKCE with S256.
+- `/oauth/register` registers clients (RFC 7591) for https redirect URIs, http on a loopback host
+  (any port when signing in) and Cursor's own `cursor://anysphere.cursor-mcp/oauth/callback`. The same
+  name and redirect URIs get the registration they already have. Each address may add
+  `SPHR_OAUTH_REGISTRATIONS_PER_IP_PER_HOUR` new clients an hour (60) and try ten times as often.
+  The consent page believes a vendor's name (Claude, ChatGPT, Cursor, Antigravity) only when the
+  redirect is that vendor's own, or a program on the person's computer for the command-line agents;
+  anything else that uses such a name, or the site's own, is shown as unverified.
+- `/oauth/authorize` needs the customer's session (it sends them to sign in and back), then shows the
+  app, the account, where the browser returns and what the app can do, with Allow and Deny. The choice
+  is a same-origin form with a token tied to the session. A code is single-use, lasts 10 minutes and
+  is bound to the client, redirect URI, PKCE challenge, customer and resource.
+- `/oauth/token` exchanges codes and refresh tokens. Access tokens (`sphr_at_…`) last an hour and
+  refresh tokens (`sphr_rt_…`) 90 days; each refresh rotates the refresh token, and a refresh token
+  used twice ends the connection. `/oauth/revoke` (RFC 7009) ends the connection of the token it is
+  given. Only SHA-256 hashes of codes and tokens are stored, in the `agent_oauth_*` tables of
+  `admin.sqlite`, and none is logged.
+
+An access token works at `/mcp` only. Every tool then runs for that customer, as if `link_account` had
+succeeded; `link_account` says the connection is linked and `unlink_account` ends it. Connections are
+listed with linked agents on *Your spaces*, where the customer can unlink them, and end on a password
+reset. A customer keeps their 20 most recently used OAuth connections.
+
+The transport itself needs no credentials, so apps without OAuth keep linking with a code. `/mcp`
+answers 401 with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource",
+scope="<scope>"` only when a request carries a token that does not work. Apps differ in what starts
+their sign-in:
+
+- ChatGPT reads the metadata itself. Each tool lists `noauth` and `oauth2` in `_meta.securitySchemes`,
+  and a tool called before the agent is linked returns its error with `_meta["mcp/www_authenticate"]`,
+  which shows ChatGPT's sign-in prompt.
+- claude.ai starts OAuth only when a request is answered 401. `SPHR_MCP_OAUTH_CHALLENGE` names the
+  agents (as *Linked agents* shows them, comma-separated, or `*` for all) whose tool calls are answered
+  401 before they are linked, instead of with a link code. `SPHR_MCP_OAUTH_CHALLENGE=Claude` asks
+  claude.ai, Claude Desktop and Claude mobile to sign in; `initialize` and `tools/list` still answer
+  without credentials. Unset, every agent links with a code.
+
 `node scripts/test-agent-connector.mjs` drives both connectors end to end against a development
-server with local stand-ins for Stripe, Google and email.
+server with local stand-ins for Stripe, Google and email. `node scripts/test-agent-oauth.mjs` drives
+the OAuth sign-in the same way.
 
 ## Customers' tours and scavenger hunts
 
@@ -402,6 +450,12 @@ SPHR_UPLOAD_MAX_GB=50                         # per space
 
 # Processing workers authenticate with this token (32+ random characters).
 SPHR_WORKER_TOKEN=...
+
+# Agents that sign in with OAuth (see "Agents that sign in with OAuth"). The setup page for agents, also named
+# by the OAuth metadata; the agents asked to sign in instead of linking with a code; new OAuth clients per address an hour.
+# SPHR_AGENT_CONNECTOR_URL=https://example.com/agents.md
+# SPHR_MCP_OAUTH_CHALLENGE=Claude
+# SPHR_OAUTH_REGISTRATIONS_PER_IP_PER_HOUR=60
 
 # Published customer spaces: their public, non-listable asset host, and the bucket the
 # application lists and reads for downloads and deletes from when a customer deletes a space.
@@ -771,6 +825,8 @@ npm run test:accounts
 npm run test:zip
 npm run test:download
 npm run test:accounts-routes
+npm run test:agents
+npm run test:agent-oauth
 npm run typecheck
 npm run build
 ```

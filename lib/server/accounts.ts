@@ -30,12 +30,23 @@ export function bearerToken(request: Request) {
 }
 
 /**
+ * Requests the hosted MCP endpoint makes in this process for a connection that signed in with OAuth. Its access
+ * token is for the MCP endpoint alone, so the account routes never accept it; the endpoint checks it and hands the
+ * routes its customer here. Nothing outside this process can add a request.
+ */
+const delegated = new WeakMap<Request, User>();
+export function delegateRequest(request: Request, user: User) {
+  delegated.set(request, user);
+  return request;
+}
+
+/**
  * The customer behind a request. Routes an agent may use pass `agents`: a request with a
  * bearer token is then that agent's customer (or no one), never the browser session.
  */
 export async function requestUser(request: Request, agents = false) {
   const token = agents ? bearerToken(request) : undefined;
-  if (token !== undefined) return accountsEnabled() ? userFromAgentToken(token) : undefined;
+  if (token !== undefined) return accountsEnabled() ? delegated.get(request) ?? userFromAgentToken(token) : undefined;
   return currentUser();
 }
 
@@ -62,8 +73,10 @@ export function clientAddress(request: Request) {
 }
 
 const returnPattern = /^\/(?:account(?:\/plan(?:\?build=(?:[a-f0-9]{12}|1)|\?results=[a-f0-9]{12}|\?space=[a-f0-9]{12}|\?import=[a-f0-9]{12}|\?plan=price_[A-Za-z0-9]{1,100})?|\/import(?:\/[a-f0-9]{12}(?:\?checkout=cs_[A-Za-z0-9_]{1,200})?)?|\/profile|\/team|\/join\/[a-z0-9-]{6,80}|\/connect\/[A-Z0-9]{4}-[A-Z0-9]{4}|\/spaces\/[a-f0-9]{12}(?:\/edit|\/tour|\?checkout=cs_[A-Za-z0-9_]{1,200})?|\/tours\/(?:new(?:\?scene=[a-f0-9]{12}(?:&kind=hunt)?)?|[a-f0-9]{12}(?:\/results)?)|\?checkout=cs_[A-Za-z0-9_]{1,200}(?:&agent=1)?|\?upload=1)?|[st]\/[a-f0-9]{12}(?:\/[a-z0-9-]+)?|u\/[a-z0-9][a-z0-9._-]{2,29})?$/;
+// An agent's OAuth sign-in (agent-oauth.ts) comes back to its consent page, the query as URLSearchParams writes it.
+const authorizePattern = /^\/oauth\/authorize\?[A-Za-z0-9*\-._~%&=+]{1,8000}$/;
 export function safeReturnPath(value: unknown, fallback = "/account") {
-  return typeof value === "string" && returnPattern.test(value) ? value : fallback;
+  return typeof value === "string" && (returnPattern.test(value) || authorizePattern.test(value)) ? value : fallback;
 }
 
 /** Rate-limit keys never store addresses or emails in plain text. */

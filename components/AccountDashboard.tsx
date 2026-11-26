@@ -379,7 +379,7 @@ function Tours({ initial }: { initial: TourView[] }) {
   </Section>;
 }
 
-/** Agents on the customer's own computers that can add spaces and upload for them, each of which can be unlinked. */
+/** Agents that can add spaces and upload for the customer, linked with a code or signed in with OAuth, each of which can be unlinked. */
 function LinkedAgents({ initial }: { initial: AgentToken[] }) {
   const [agents, setAgents] = useState(initial);
   const [error, setError] = useState("");
@@ -398,7 +398,7 @@ function LinkedAgents({ initial }: { initial: AgentToken[] }) {
           <ItemMedia variant="icon"><Bot aria-hidden="true" /></ItemMedia>
           <ItemContent className="min-w-0">
             <ItemTitle className="wrap-anywhere"><strong className="font-medium">{agent.client}</strong></ItemTitle>
-            <ItemDescription>{`Linked ${shortDate(agent.created)}${agent.used ? `, last used ${shortDate(agent.used)}` : ""}`}</ItemDescription>
+            <ItemDescription>{`${agent.kind === "oauth" ? "Signed in" : "Linked"} ${shortDate(agent.created)}${agent.used ? `, last used ${shortDate(agent.used)}` : ""}`}</ItemDescription>
           </ItemContent>
           <ItemActions>
             <ConfirmAction title={`Unlink ${agent.client}?`} description="It can no longer add spaces or upload files to your account. You can link it again from the agent." action="Unlink" destructive

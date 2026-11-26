@@ -1,15 +1,16 @@
 import { allowAttempt } from "@/lib/server/admin-store";
-import { approveAgentLink, denyAgentLink, listAgentTokens, readAgentLink } from "@/lib/server/accounts-store";
+import { approveAgentLink, denyAgentLink, readAgentLink } from "@/lib/server/accounts-store";
+import { listLinkedAgents } from "@/lib/server/agent-oauth";
 import { accountRequest, accountResponse, accountsEnabled, attemptKey, currentUser } from "@/lib/server/accounts";
 import { notifyTeam } from "@/lib/server/team-notify";
 import { recordEvent } from "@/lib/server/analytics";
 
-/** Agents linked to the signed-in account. */
+/** Agents linked to the signed-in account, with a code or by signing in with OAuth. */
 export async function GET() {
   if (!accountsEnabled()) return accountResponse({ error: "Accounts are unavailable." }, 404);
   const user = await currentUser();
   if (!user) return accountResponse({ error: "Sign in to continue." }, 401);
-  return accountResponse({ agents: listAgentTokens(user.id) });
+  return accountResponse({ agents: listLinkedAgents(user.id) });
 }
 
 /** Approves or declines an agent's code. Only the browser session can do this, never another agent. */
