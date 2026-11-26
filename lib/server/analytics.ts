@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { currentUser } from "./accounts";
 import { isAdmin } from "./auth";
 import { reportClientError } from "./error-report";
 import { scannerNetwork } from "./scanner-networks";
@@ -93,6 +94,7 @@ export async function collect(request: Request) {
     .filter((event: { name?: unknown }) => typeof event?.name === "string" && namePattern.test(event.name) && !serverEvents.has(event.name));
   if (!events.length) return done();
   const visitor = await visitorFromCookie() ?? randomBytes(16).toString("hex");
+  const userId = (await currentUser())?.id ?? null;
   const country = clean(request.headers.get("cf-ipcountry"), 2).toUpperCase();
   seeVisitor(visitor, { referrer: body.referrer, url: body.url, agent, country: /^[A-Z]{2}$/.test(country) && country !== "XX" ? country : null });
   // The people who run the site are left out of the numbers.
@@ -107,7 +109,7 @@ export async function collect(request: Request) {
       const linked = externalReferrer(body.referrer);
       if (linked) props.ref = linked;
     }
-    saveEvent(event.name, { visitor, path: clean(event.path, 200) || null, props });
+    saveEvent(event.name, { visitor, userId, path: clean(event.path, 200) || null, props });
     if (event.name === "client_error") reportClientError(props, clean(event.path, 200) || null, describeDevice(agent));
   }
   const response = new NextResponse(null, { status: 204, headers });

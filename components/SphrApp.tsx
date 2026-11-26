@@ -57,7 +57,7 @@ type Props = { configUrl?: string; preview?: { title: string; image: string; add
   /** A shared customer tour that keeps class results: the player's name is asked, and their progress kept. */
   play?: { tourId: string; kind: "tour" | "hunt" };
   /** The page's own address, for links and embed codes that open at a view, and whether others can open it. */
-  share?: { url: string; public: boolean };
+  share?: { url: string; public: boolean; publish?: { href: string; label: string } };
   edits?: ViewerEdits;
   editor?: {
     onReady: (session: ViewerSession | null, issue: string | null) => void;

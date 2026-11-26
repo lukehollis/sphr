@@ -456,8 +456,13 @@ try {
   // The result screen's own steps arrive from the page; the steps only the server may report are refused.
   await beacon(alice, [{ name: 'publish_gate_shown', path: `127.0.0.1/account/spaces/${studio.id}`, props: { surface: 'space', left: 7 } },
     { name: 'preview_opened', path: `127.0.0.1/account/spaces/${studio.id}`, props: { from: 'space_page' } }, { name: 'preview_ready' }, { name: 'publish_paid' }, { name: 'preview_started' }]);
-  assert.deepEqual(database().prepare('SELECT name FROM analytics_events WHERE visitor=? ORDER BY id').all(alice.cookies.get('sphr_vid')).map(row => row.name), ['publish_gate_shown', 'preview_opened'],
+  const aliceEvents = database().prepare('SELECT name, user_id FROM analytics_events WHERE visitor=? ORDER BY id').all(alice.cookies.get('sphr_vid'));
+  assert.deepEqual(aliceEvents.map(row => row.name), ['publish_gate_shown', 'preview_opened'],
     'a page cannot claim that a preview was ready or paid for');
+  const aliceUser = database().prepare("SELECT id FROM users WHERE email='alice@example.com'").get();
+  assert.ok(aliceEvents.every(row => row.user_id === aliceUser.id), 'signed-in beacons carry the account id');
+  const previewViewerHtml = await (await alice.get(renamedPath)).text();
+  assert.ok(previewViewerHtml.includes(`/account/plan?space=${studio.id}`) && previewViewerHtml.includes('Publish space'), 'private preview viewer offers a direct publish action in Share');
   const dashboard = (await (await alice.get('/account')).text()).replaceAll('<!-- -->', '');
   assert.ok(dashboard.includes('Publish or keep it') && dashboard.includes('Private preview') && dashboard.includes('Free preview, private to you. 7 days left'), 'the dashboard points at the result');
   const spacePlanPage = (await (await alice.get(`/account/plan?space=${studio.id}`)).text()).replaceAll('<!-- -->', '');
