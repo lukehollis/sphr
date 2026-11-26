@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ArrowRight, CalendarClock, CreditCard, Info, Lock, Plus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { accountRequest } from "./AccountAuth";
+import { track } from "./Analytics";
 import { Callout, Feedback, openPortal } from "./AccountDashboard";
 import PlanPicker, { currentPlan, EnterpriseNote, hostingActive, OpenSourceNote, periodTotal } from "./PlanPicker";
 import AccountShell from "./site/AccountShell";
@@ -65,6 +66,8 @@ export default function PlanPage({ account: initial, plans, brand, build, result
     try { await work(); } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
   }
   const pay = () => run(async () => {
+    const from = results ? "results" : build ? "agent" : forSpace ? "preview" : forImport ? "import" : "plan_page";
+    track("checkout_opened", { plan: selected?.id ?? "", from });
     const result = await accountRequest("/api/account/billing/checkout", { plan: selected?.id, ...results ? { results } : build ? { build } : forSpace ? { space: forSpace.id }
       : forImport ? { import: forImport.id } : {} });
     // Without a link, a payment made earlier was just applied.
@@ -136,7 +139,7 @@ export default function PlanPage({ account: initial, plans, brand, build, result
       {!canManageBilling ? <Button asChild className="group/button"><a href="/account/team"><Users aria-hidden="true" />Team settings{arrow}</a></Button>
         : paused ? <Button type="button" disabled={busy} onClick={portal}>{busy ? <><Spinner aria-hidden="true" />Opening…</> : <><CreditCard aria-hidden="true" />Update payment method</>}</Button>
         : plans.length > 0 && <>
-          <PlanPicker plans={plans} selected={selected?.id ?? null} onSelect={setChoice} needed={Math.max(spaces, 1)} current={current?.id}
+          <PlanPicker plans={plans} selected={selected?.id ?? null} onSelect={id => { setChoice(id); track("plan_chosen", { plan: id, surface: "plan_page" }); }} needed={Math.max(spaces, 1)} current={current?.id}
             name="plan" label="Plans" disabled={busy} />
           <div className="mt-8 flex flex-col gap-4 rounded-xl border bg-muted/40 p-4 animate-rise sm:flex-row sm:items-center sm:justify-between sm:p-5" style={{ animationDelay: "120ms" }}>
             <p className="flex max-w-xl items-start gap-2.5 text-sm text-pretty text-muted-foreground"><Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{hint}</p>

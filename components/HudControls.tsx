@@ -47,7 +47,7 @@ export type TourHeart = { tourId: string; count: number; hearted: boolean; signe
 export type TagsControl = { list: SpaceTag[]; shown: boolean; open: string | null; onShown: (shown: boolean) => void; onOpen: (id: string) => void };
 
 /** Sharing the page: its address, whether others can open it, and the view a link opens at (read when the panel opens). */
-export type ShareControl = { url: string; public: boolean; title: string; tags: boolean; view: () => ShareView | null };
+export type ShareControl = { url: string; public: boolean; publish?: { href: string; label: string }; title: string; tags: boolean; view: () => ShareView | null };
 
 type Props = {
   title?: string;
@@ -367,6 +367,13 @@ function ShareMenu({ share, orbit }: { share: ShareControl; orbit: boolean }) {
       </Tooltip>
       <PopoverContent align="end" sideOffset={10} collisionPadding={8} aria-label="Share this space" className={cn(glassMenu, "grid w-[min(360px,calc(100vw-1rem))] gap-3 p-3")}>
         <div className="text-sm font-semibold">Share</div>
+        {!share.public && <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-white/15 bg-white/10 p-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-pretty text-neutral-200">This space is private, so the link opens only for you and your team.</p>
+          {share.publish && <Button asChild size="sm" variant="secondary" className="h-auto shrink-0 bg-white px-2.5 py-1.5 text-xs text-neutral-950 hover:bg-neutral-200"
+            onClick={() => track("cta_click", { label: share.publish!.label, href: share.publish!.href })}>
+            <a href={share.publish.href}>{share.publish.label}</a>
+          </Button>}
+        </div>}
         {(view || share.tags) && <div className="grid gap-2 rounded-lg bg-white/5 p-2.5">
           {view && <label className="flex cursor-pointer select-none items-center justify-between gap-3 text-sm text-neutral-200">
             {"stop" in view ? `Open at stop ${view.stop + 1}` : "Open at this view"}
@@ -392,7 +399,6 @@ function ShareMenu({ share, orbit }: { share: ShareControl; orbit: boolean }) {
             {copyButton("embed", code, codeField.current)}
           </div>
         </div>
-        {!share.public && <p className="text-xs text-pretty text-neutral-400">This space is private, so the link opens only for you and your team.</p>}
       </PopoverContent>
     </Popover>
   );

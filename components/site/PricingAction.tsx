@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { accountRequest } from "../AccountAuth";
+import { track } from "../Analytics";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -31,6 +32,7 @@ export default function PricingAction({ label, variant, checkout, href, disabled
   if (!checkout) return <Button asChild size="lg" variant={look} className="group/button w-full justify-between"><a href={href}>{label}{arrow}</a></Button>;
   async function pay() {
     setBusy(true); setError("");
+    track("checkout_opened", { plan: checkout ?? "", from: "pricing" });
     try {
       const result = await accountRequest("/api/account/billing/checkout", { plan: checkout, source: "pricing" });
       // Without a link, a payment made earlier was just applied.

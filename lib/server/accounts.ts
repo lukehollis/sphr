@@ -154,6 +154,18 @@ export function openToEveryone(sceneId: string) {
   return !space || spaceHosted(space);
 }
 
+/** Where the space's owner goes from the viewer's Share menu to make a private space open to everyone. */
+export async function publishSpaceAction(sceneId: string): Promise<{ href: string; label: string } | undefined> {
+  if (!accountsEnabled() || openToEveryone(sceneId)) return undefined;
+  const space = spaceForScene(sceneId);
+  const viewer = space ? await currentUser() : undefined;
+  if (!space || !viewer || !sameTeam(viewer.id, space.userId) || space.status === "deleted") return undefined;
+  if (!spaceHosted(space)) {
+    return { href: billingEnabled() ? `/account/plan?space=${space.id}` : `/account/spaces/${space.id}`, label: "Publish space" };
+  }
+  return { href: `/account/spaces/${space.id}`, label: "Make public" };
+}
+
 /** Title, start view, thumbnail and visibility belong to the operator and the space's owner. */
 export async function canManageScene(sceneId: string) {
   if (await isAdmin()) return true;

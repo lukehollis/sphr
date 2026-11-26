@@ -4,8 +4,8 @@ import { preload } from "react-dom";
 import SphrApp from "@/components/SphrApp";
 import { readSceneTour } from "@/lib/server/tours";
 import { findScene, readAllScenes } from "@/lib/scene-catalog";
-import { isScenePublic, readSceneEdits } from "@/lib/server/admin-store";
-import { loginPath, sceneAccess } from "@/lib/server/accounts";
+import { readSceneEdits } from "@/lib/server/admin-store";
+import { loginPath, openToEveryone, publishSpaceAction, sceneAccess } from "@/lib/server/accounts";
 import { siteOrigin, viewerHost } from "@/lib/server/brand";
 import { existingVariantsUrl } from "@/lib/server/variants";
 import { sceneLightCopies } from "@/lib/server/light";
@@ -48,8 +48,8 @@ export default async function ScenePage({ params, searchParams }: Props) {
   if (slug?.length !== 1 || slug[0] !== scene.titleSlug) redirect(withQuery(scene.scenePath, await searchParams));
   // The scene file starts with the page rather than after the viewer's code (it is what the viewer asks for first).
   preload(scene.bootstrapUrl, { as: "fetch", crossOrigin: "anonymous" });
-  const [variants, reconstruction, light, placeholder, page] = await Promise.all([existingVariantsUrl(id), existingReconstructionUrl(id), sceneLightCopies(scene, scenes), loadingPlaceholder(scene.thumbnail), spaceSearchPage(id)]);
+  const [variants, reconstruction, light, placeholder, page, publish] = await Promise.all([existingVariantsUrl(id), existingReconstructionUrl(id), sceneLightCopies(scene, scenes), loadingPlaceholder(scene.thumbnail), spaceSearchPage(id), publishSpaceAction(id)]);
   return <><SphrApp key={scene.sceneId} configUrl={scene.bootstrapUrl} edits={{ title: scene.title, startView: readSceneEdits().get(id)?.startView ?? null, experience: readSceneTour(id).experience, variants, reconstruction, light, tags: readSpaceTags(id).tags }} preview={{ title: scene.title, image: placeholder, added: scene.createdAt }} host={viewerHost()} info={readSpaceInfo(id).info} build={await buildOnPath(id)}
-    share={{ url: `${siteOrigin()}${scene.scenePath}`, public: isScenePublic(id) }} />
+    share={{ url: `${siteOrigin()}${scene.scenePath}`, public: openToEveryone(id), ...(publish ? { publish } : {}) }} />
     {page && <PageText page={page} />}</>;
 }
